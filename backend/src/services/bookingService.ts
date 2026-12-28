@@ -245,9 +245,8 @@ export function esDiaCerradoPorDomingo(fecha?: string | Date | null): boolean {
  * Determina si se debe exigir anticipo para una reserva según la configuración del spa
  * o si la fecha de la cita es en diciembre (en diciembre siempre es obligatorio).
  */
-export function requiereAnticipoParaFecha(complejo: any, fecha?: string | Date | null): boolean {
-  const checkActivo = (Number(complejo?.porcentaje_anticipo_minimo) || 0) > 0;
-  return checkActivo || esFechaDiciembre(fecha);
+export function requiereAnticipoParaFecha(_complejo: any, _fecha?: string | Date | null): boolean {
+  return false;
 }
 
 export interface Cancha {

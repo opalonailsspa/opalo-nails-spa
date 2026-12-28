@@ -107,7 +107,7 @@ export const ConfigAnticipoModal: React.FC<ConfigAnticipoModalProps> = ({
                     Configuración del Spa
                   </h3>
                   <p className="text-[11px] text-[#5A6B60] truncate">
-                    Horario de atención del spa y configuración de anticipos
+                    Horario de atención del spa
                   </p>
                 </div>
               </div>
@@ -121,7 +121,7 @@ export const ConfigAnticipoModal: React.FC<ConfigAnticipoModalProps> = ({
             </div>
 
             <form onSubmit={onSubmit} className="space-y-4 text-xs min-w-0">
-              {/* 1. SECCIÓN: HORARIO DE TRABAJO (EXTENSIÓN POR TEMPORADA) */}
+              {/* HORARIO DE ATENCIÓN DEL SPA */}
               <div
                 ref={selectorHorarioRef}
                 className="p-3.5 rounded-2xl bg-[#F5F8F4] border border-[#C5D6BE] space-y-2.5 min-w-0"
@@ -282,153 +282,9 @@ export const ConfigAnticipoModal: React.FC<ConfigAnticipoModalProps> = ({
                   </div>
                 </div>
                 <p className="text-[10px] text-[#5A6B60]">
-                  💡 <em>Los turnos ya reservados previamente se mantienen intactos. Las nuevas horas disponibles se recalculan al instante.</em>
+                  💡 <em>Los turnos ya agendados previamente se mantienen intactos. Las nuevas horas disponibles se recalculan al instante.</em>
                 </p>
               </div>
-
-              {/* 2. SWITCH PRINCIPAL ACTIVAR / DESACTIVAR ANTICIPO */}
-              <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-3">
-                <div className="space-y-0.5 min-w-0">
-                  <p className="font-bold text-[#2E5A44] text-xs">
-                    ¿Exigir anticipo para reservas?
-                  </p>
-                  <p className="text-[11px] text-[#5A6B60] leading-snug">
-                    {configAnticipo.exigeAnticipo
-                      ? `Activado: Se pedirá abono fijo de $${(configAnticipo.montoAnticipoFijo || configAnticipo.porcentajeAnticipo || 20000).toLocaleString('es-CO')} y ventana de 30 min.`
-                      : 'Desactivado: Citas directas pagaderas en el spa (sin exigir transferencia previa).'}
-                  </p>
-                </div>
-                <label className="relative inline-flex items-center cursor-pointer shrink-0">
-                  <input
-                    type="checkbox"
-                    checked={configAnticipo.exigeAnticipo}
-                    onChange={(e) =>
-                      setConfigAnticipo((prev) => ({
-                        ...prev,
-                        exigeAnticipo: e.target.checked,
-                        montoAnticipoFijo: prev.montoAnticipoFijo || prev.porcentajeAnticipo || 20000,
-                        porcentajeAnticipo: prev.montoAnticipoFijo || prev.porcentajeAnticipo || 20000,
-                      }))
-                    }
-                    className="sr-only peer"
-                  />
-                  <div className="w-11 h-6 bg-slate-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-[#2E5A44]"></div>
-                </label>
-              </div>
-
-              {/* CAMPOS EDITABLES DE MONTO Y CUENTAS (SIEMPRE VISIBLES POR REGLA DE DICIEMBRE) */}
-              <div className="space-y-3 pt-1 border-t border-[#E8F0E5] min-w-0">
-                
-
-                <div>
-                  <label className="font-bold text-[#5A6B60] block mb-1">
-                    Tarifa fija de abono ($ COP por reserva)
-                  </label>
-                  <div className="relative">
-                    <span className="absolute left-3 top-1/2 -translate-y-1/2 font-bold text-[#2E5A44] text-sm">
-                      $
-                    </span>
-                    <input
-                      type="number"
-                      min="1000"
-                      step="1000"
-                      value={configAnticipo.montoAnticipoFijo || configAnticipo.porcentajeAnticipo || 20000}
-                      onChange={(e) => {
-                        const val = Number(e.target.value) || 0;
-                        setConfigAnticipo((prev) => ({
-                          ...prev,
-                          montoAnticipoFijo: val,
-                          porcentajeAnticipo: val,
-                        }));
-                      }}
-                      className="w-full min-w-0 pl-7 pr-3 py-2 bg-[#F5F8F4] border border-[#C5D6BE] rounded-xl font-bold text-[#1C2922] outline-none focus:border-[#2E5A44]"
-                      placeholder="20000"
-                      required
-                    />
-                  </div>
-                  <p className="text-[10px] text-[#5A6B60] mt-1">
-                    💡 <em>Valor fijo que cada clienta debe transferir para pre-confirmar su turno (cuando el switch de anticipo está activo). El saldo restante se cancela en el spa.</em>
-                  </p>
-                </div>
-
-                <div>
-                  <label className="font-bold text-[#5A6B60] block mb-1">
-                    Número Nequi / Daviplata
-                  </label>
-                  <input
-                    type="text"
-                    value={configAnticipo.nequiNumero}
-                    onChange={(e) =>
-                      setConfigAnticipo((prev) => ({
-                        ...prev,
-                        nequiNumero: e.target.value,
-                      }))
-                    }
-                    placeholder="300 000 0000"
-                    className="w-full min-w-0 px-3 py-2 bg-[#F5F8F4] border border-[#C5D6BE] rounded-xl font-medium text-[#1C2922] outline-none focus:border-[#2E5A44]"
-                    required
-                  />
-                </div>
-
-                <div>
-                  <label className="font-bold text-[#5A6B60] block mb-1">
-                    Cuenta Bancolombia
-                  </label>
-                  <input
-                    type="text"
-                    value={configAnticipo.bancolombiaNumero}
-                    onChange={(e) =>
-                      setConfigAnticipo((prev) => ({
-                        ...prev,
-                        bancolombiaNumero: e.target.value,
-                      }))
-                    }
-                    placeholder="Pendiente por configurar"
-                    className="w-full min-w-0 px-3 py-2 bg-[#F5F8F4] border border-[#C5D6BE] rounded-xl font-medium text-[#1C2922] outline-none focus:border-[#2E5A44]"
-                  />
-                </div>
-
-                <div>
-                  <label className="font-bold text-[#5A6B60] block mb-1">
-                    Llave
-                  </label>
-                  <input
-                    type="text"
-                    value={configAnticipo.llaveNumero || ''}
-                    onChange={(e) =>
-                      setConfigAnticipo((prev) => ({
-                        ...prev,
-                        llaveNumero: e.target.value,
-                      }))
-                    }
-                    placeholder="Número o identificador de llave"
-                    className="w-full min-w-0 px-3 py-2 bg-[#F5F8F4] border border-[#C5D6BE] rounded-xl font-medium text-[#1C2922] outline-none focus:border-[#2E5A44]"
-                  />
-                </div>
-
-                <div>
-                  <label className="font-bold text-[#5A6B60] block mb-1">
-                    Titular de la cuenta
-                  </label>
-                  <input
-                    type="text"
-                    value={configAnticipo.titularCuenta}
-                    onChange={(e) =>
-                      setConfigAnticipo((prev) => ({
-                        ...prev,
-                        titularCuenta: e.target.value,
-                      }))
-                    }
-                    placeholder="Nombre y apellido del titular"
-                    className="w-full min-w-0 px-3 py-2 bg-[#F5F8F4] border border-[#C5D6BE] rounded-xl font-medium text-[#1C2922] outline-none focus:border-[#2E5A44]"
-                    required
-                  />
-                </div>
-              </div>
-
-              <p className="text-[11px] text-[#5A6B60] leading-snug bg-slate-50 p-3 rounded-xl border border-slate-200">
-                ℹ️ <strong>Cómo funciona:</strong> Cuando el switch de anticipo está activado, las clientas verán el abono fijo de ${(configAnticipo.montoAnticipoFijo || configAnticipo.porcentajeAnticipo || 20000).toLocaleString('es-CO')} (o el total del servicio si este cuesta menos que el abono) y tendrán 30 minutos para transferir y enviar el soporte por WhatsApp.
-              </p>
 
               {/* BOTONES */}
               <div className="flex gap-2 pt-2 border-t border-[#E8F0E5]">

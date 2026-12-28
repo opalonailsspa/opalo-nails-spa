@@ -850,7 +850,7 @@ app.get('/api/spa/config', async (req: Request, res: Response) => {
     if (!complejo) return res.status(404).json({ error: 'Spa no encontrado' });
 
     const porcentajeMin = Number(complejo.porcentaje_anticipo_minimo) || 0;
-    const exigeAnticipo = porcentajeMin > 0;
+    const exigeAnticipo = false;
     const montoFijo = getMontoAnticipoFijo(complejo);
 
     const payload = {
@@ -896,7 +896,7 @@ app.patch('/api/spa/config', requireAdminAuth, async (req: Request, res: Respons
         updateData.porcentaje_anticipo_minimo = 0;
       } else {
         // Marcamos como 1.00 en la base de datos (seguro para NUMERIC(5,2) sin desbordamiento)
-        updateData.porcentaje_anticipo_minimo = 1;
+        updateData.porcentaje_anticipo_minimo = 0;
       }
     }
 
@@ -958,7 +958,7 @@ app.patch('/api/spa/config', requireAdminAuth, async (req: Request, res: Respons
     res.json({
       success: true,
       config: {
-        exigeAnticipo: porcResult > 0,
+        exigeAnticipo: false,
         montoAnticipoFijo: finalMontoFijo,
         porcentajeAnticipo: finalMontoFijo,
         nequiNumero: data.nequi_numero || '300 000 0000',
@@ -1967,7 +1967,7 @@ app.get('/api/spa/info', async (req: Request, res: Response) => {
 
     const montoFijo = getMontoAnticipoFijo(complejo);
     const config = {
-      exigeAnticipo: (complejo.porcentaje_anticipo_minimo || 0) > 0,
+      exigeAnticipo: false,
       montoAnticipoFijo: montoFijo,
       porcentajeAnticipo: montoFijo,
       nequiNumero: complejo.nequi_numero || '300 000 0000',
@@ -2453,7 +2453,7 @@ app.post('/api/spa/reservar', bookingLimiter, async (req: Request, res: Response
     const cliente = await BookingService.getOrCreateCliente(cleanPhone, cliente_nombre.trim(), cleanLid || undefined);
 
     // Determinar si el spa exige abono/anticipo para reservar (o si la cita es en diciembre, donde SIEMPRE se exige abono)
-    const exigeAnticipo = requiereAnticipoParaFecha(complejo, fecha);
+    const exigeAnticipo = false;
     const montoFijoConfigurado = getMontoAnticipoFijo(complejo);
 
     // Si es reagendamiento, buscar cita previa para extraer abono ya pagado y servicio anterior
