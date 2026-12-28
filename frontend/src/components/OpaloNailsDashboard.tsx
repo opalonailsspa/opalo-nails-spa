@@ -25,7 +25,8 @@ import {
 } from '@tabler/icons-react';
 import { supabase } from '../config/supabase';
 import { BloquearHorarioModal } from './dashboard/BloquearHorarioModal';
-import { ConfigAnticipoModal } from './dashboard/ConfigAnticipoModal';
+import { ConfiguracionSpaModal, SpaConfigFull } from './dashboard/ConfiguracionSpaModal';
+import { WhatsAppVinculacionModal } from './dashboard/WhatsAppVinculacionModal';
 import { AgendarCitaModal } from './dashboard/AgendarCitaModal';
 import { ExclusionesBotModal } from './dashboard/ExclusionesBotModal';
 import { DetalleCitaPopover, sumarAdicionalesCita } from './dashboard/DetalleCitaPopover';
@@ -633,7 +634,28 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
     horaCierre: '19:00',
   });
   const [modalConfigAnticipoAbierto, setModalConfigAnticipoAbierto] = useState(false);
-  const [guardandoConfigAnticipo, setGuardandoConfigAnticipo] = useState(false);
+  const [modalWhatsAppAbierto, setModalWhatsAppAbierto] = useState(false);
+  const [whatsappConectado, setWhatsappConectado] = useState(false);
+  const [dragCitaId, setDragCitaId] = useState<string | null>(null);
+  const [dragOverColId, setDragOverColId] = useState<string | null>(null);
+  const [avisoSwipe, setAvisoSwipe] = useState<string | null>(null);
+  const touchInicioRef = useRef<{ x: number; y: number } | null>(null);
+  const [spaConfigFull, setSpaConfigFull] = useState<SpaConfigFull>({
+    nombre: 'Ópalo Nails Spa',
+    ciudad: 'Pereira, Colombia',
+    direccion: '',
+    instagramUrl: 'https://www.instagram.com/opalo_nailspereira',
+    telefonoContacto: '',
+    exigeAnticipo: false,
+    montoAnticipoFijo: 20000,
+    nequiNumero: '',
+    bancolombiaNumero: '',
+    llaveNumero: '',
+    titularCuenta: 'Ópalo Nails Spa',
+    horaApertura: '08:00',
+    horaCierre: '19:00',
+    permitirTraslapes: true,
+  });
   const [procesandoAccionAnticipo, setProcesandoAccionAnticipo] = useState<string | null>(null);
 
   // Estado para el modal de añadir servicio adicional (decorados, cristales, diseño extra)
@@ -778,29 +800,6 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
       }
     } catch (e) {
       console.error('Error al cargar config de anticipo y horario:', e);
-    }
-  };
-
-  const handleGuardarConfigAnticipo = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setGuardandoConfigAnticipo(true);
-    try {
-      const res = await fetch('/api/spa/config', {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(configAnticipo),
-      });
-      if (res.ok) {
-        try { sessionStorage.removeItem('opalo_bootstrap'); } catch {}
-        setModalConfigAnticipoAbierto(false);
-        cargarReservas();
-      } else {
-        console.error('No se pudo guardar la configuración.');
-      }
-    } catch (err: any) {
-      console.error('Error guardando configuración:', err.message);
-    } finally {
-      setGuardandoConfigAnticipo(false);
     }
   };
 
@@ -1410,6 +1409,102 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
     const nuevoM = String(fechaObj.getMonth() + 1).padStart(2, '0');
     const nuevoD = String(fechaObj.getDate()).padStart(2, '0');
     setFechaSeleccionada(`${nuevoY}-${nuevoM}-${nuevoD}`);
+  };
+
+  // Cargar configuración completa del spa desde Supabase/Backend
+  const cargarSpaConfigFull = async () => {
+    try {
+      const res = await fetch('/api/spa/config');
+      if (!res.ok) return;
+      const json = await res.json();
+      setSpaConfigFull((prev) => ({
+        ...prev,
+        ...json,
+        permitirTraslapes: json.permitirTraslapes !== false,
+      }));
+    } catch {
+      // Silencioso en caso de cold start
+    }
+  };
+
+  useEffect(() => {
+    void cargarSpaConfigFull();
+  }, []);
+
+  const handleGuardarSpaConfigFull = async (nueva: SpaConfigFull) => {
+    const res = await fetch('/api/spa/config', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(nueva),
+    });
+    const json = await res.json();
+    if (!res.ok) throw new Error(json?.error || 'Error guardando configuración');
+    if (json.config) {
+      setSpaConfigFull((prev) => ({ ...prev, ...json.config }));
+    } else {
+      setSpaConfigFull(nueva);
+    }
+    if (typeof cargarInfoSpa === 'function') {
+      await cargarInfoSpa();
+    }
+  };
+
+  const mostrarAvisoSwipe = (texto: string) => {
+    setAvisoSwipe(texto);
+    setTimeout(() => setAvisoSwipe(null), 1600);
+  };
+
+  const handleTouchStartCalendario = (e: React.TouchEvent) => {
+    if (e.touches.length !== 1 || dragCitaId) return;
+    touchInicioRef.current = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+  };
+
+  const handleTouchEndCalendario = (e: React.TouchEvent, modo: 'dia' | 'semana') => {
+    const inicio = touchInicioRef.current;
+    touchInicioRef.current = null;
+    if (!inicio || dragCitaId || e.changedTouches.length !== 1) return;
+    const dx = e.changedTouches[0].clientX - inicio.x;
+    const dy = e.changedTouches[0].clientY - inicio.y;
+    if (Math.abs(dx) < 65 || Math.abs(dx) < Math.abs(dy) * 1.4) return;
+    if (modo === 'dia') {
+      if (dx < 0) {
+        cambiarDia(1);
+        mostrarAvisoSwipe('Día siguiente →');
+      } else {
+        cambiarDia(-1);
+        mostrarAvisoSwipe('← Día anterior');
+      }
+    } else {
+      if (dx < 0) {
+        cambiarSemana(1);
+        mostrarAvisoSwipe('Semana siguiente →');
+      } else {
+        cambiarSemana(-1);
+        mostrarAvisoSwipe('← Semana anterior');
+      }
+    }
+  };
+
+  const handleMoverCitaAColumna = async (citaId: string, targetCanchaId: string) => {
+    const cita = reservas.find((r) => r.id === citaId);
+    if (!cita || cita.cancha_id === targetCanchaId) return;
+    const res = await fetch(`/api/reservas/${citaId}/mover`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        cancha_id: targetCanchaId,
+        fecha_inicio: cita.fecha_inicio,
+        fecha_fin: cita.fecha_fin,
+        permitir_traslape: spaConfigFull.permitirTraslapes,
+      }),
+    });
+    const json = await res.json();
+    if (!res.ok) {
+      window.alert(json?.error || 'No se pudo mover la cita.');
+      return;
+    }
+    await cargarReservas();
+    mostrarAvisoSwipe('Cita movida correctamente ✓');
   };
 
   // Cálculo de los 7 días de la semana activa (Lunes a Domingo)
@@ -2879,6 +2974,16 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
                           return (
                             <div
                               key={cita.id}
+                              draggable={esAdmin && !esBloqueada}
+                              onDragStart={(e) => {
+                                setDragCitaId(cita.id);
+                                e.dataTransfer.setData('text/plain', cita.id);
+                                e.dataTransfer.effectAllowed = 'move';
+                              }}
+                              onDragEnd={() => {
+                                setDragCitaId(null);
+                                setDragOverColId(null);
+                              }}
                               onMouseEnter={(e) => abrirPopoverCita(cita, e)}
                               onMouseLeave={cerrarPopoverCita}
                               style={{
@@ -3047,6 +3152,22 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
                   <IconLock className="w-3.5 h-3.5 stroke-[2.5]" />
                   <span>{esAdmin ? 'Bloquear Horario' : 'Bloquear Mi Horario'}</span>
                 </button>
+
+                {/* Botón WhatsApp QR (Solo confirmaciones y recordatorios) */}
+                {esAdmin && (
+                  <button
+                    onClick={() => setModalWhatsAppAbierto(true)}
+                    className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold transition shadow-xs cursor-pointer border ${
+                      whatsappConectado
+                        ? 'bg-emerald-50 border-emerald-200 text-emerald-700 hover:bg-emerald-100'
+                        : 'bg-white border-[#C5D6BE] text-[#2E5A44] hover:bg-[#E8F0E5]'
+                    }`}
+                    title="Vincular WhatsApp (Baileys v7 - Solo confirmaciones y recordatorios)"
+                  >
+                    <IconBrandWhatsapp className="w-3.5 h-3.5" />
+                    <span>WhatsApp</span>
+                  </button>
+                )}
 
                 {/* Botón Exclusivo para la Admin: Configuración de Horario de Trabajo y Anticipos */}
                 {esAdmin && (
@@ -3231,6 +3352,21 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
                 <IconLock className="w-3.5 h-3.5 stroke-[2.5]" />
                 <span>{esAdmin ? 'Bloquear Horario' : 'Bloquear Mi Horario'}</span>
               </button>
+
+              {/* WhatsApp QR */}
+              {esAdmin && (
+                <button
+                  onClick={() => setModalWhatsAppAbierto(true)}
+                  className={`flex items-center gap-1.5 px-3 py-1.5 border text-xs font-bold rounded-xl transition shadow-xs shrink-0 cursor-pointer active:scale-95 ${
+                    whatsappConectado
+                      ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                      : 'bg-white text-[#2E5A44] border-[#C5D6BE]'
+                  }`}
+                >
+                  <IconBrandWhatsapp className="w-3.5 h-3.5" />
+                  <span>WhatsApp</span>
+                </button>
+              )}
 
               {/* Configuración Spa */}
               {esAdmin && (
@@ -3524,17 +3660,39 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
                 );
               })()
             ) : (
-              /* TABLAS EN 4 COLUMNAS (1 POR CADA MANICURISTA) */
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+              /* TABLAS EN 4 COLUMNAS (1 POR CADA ESPECIALISTA) — Drag & Drop y Swipe táctil */
+              <div
+                onTouchStart={handleTouchStartCalendario}
+                onTouchEnd={(e) => handleTouchEndCalendario(e, 'dia')}
+                className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4"
+              >
               {canchas.map((cancha, idx) => {
                 const citasCancha = reservasDelDia.filter(
                   (r) => reservaCorrespondeACancha(r, cancha, idx) && r.estado !== 'cancelada'
                 );
+                const esDropActivo = dragOverColId === cancha.id;
 
                 return (
                   <div
                     key={cancha.id}
-                    className="bg-white rounded-2xl border border-[#C5D6BE] shadow-xs flex flex-col justify-between overflow-hidden"
+                    onDragOver={(e) => {
+                      if (!dragCitaId) return;
+                      e.preventDefault();
+                      setDragOverColId(cancha.id);
+                    }}
+                    onDragLeave={() => {
+                      if (dragOverColId === cancha.id) setDragOverColId(null);
+                    }}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      const citaId = e.dataTransfer.getData('text/plain') || dragCitaId;
+                      setDragOverColId(null);
+                      setDragCitaId(null);
+                      if (citaId) void handleMoverCitaAColumna(citaId, cancha.id);
+                    }}
+                    className={`bg-white rounded-2xl border shadow-xs flex flex-col justify-between overflow-hidden transition-all ${
+                      esDropActivo ? 'border-[#2E5A44] ring-2 ring-[#90B083]/50 bg-[#F4F8F2]' : 'border-[#C5D6BE]'
+                    }`}
                   >
                     {/* Encabezado de la Especialista */}
                     <div className="p-3.5 bg-gradient-to-r from-[#F5F8F4] to-[#E8F0E5] border-b border-[#C5D6BE] flex items-center justify-between">
@@ -3586,6 +3744,16 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
                           return (
                             <div
                               key={cita.id}
+                              draggable={esAdmin && !esBloqueada}
+                              onDragStart={(e) => {
+                                setDragCitaId(cita.id);
+                                e.dataTransfer.setData('text/plain', cita.id);
+                                e.dataTransfer.effectAllowed = 'move';
+                              }}
+                              onDragEnd={() => {
+                                setDragCitaId(null);
+                                setDragOverColId(null);
+                              }}
                               onMouseEnter={(e) => abrirPopoverCita(cita, e)}
                               onMouseLeave={cerrarPopoverCita}
                               className={`p-2.5 rounded-xl border text-xs space-y-1.5 transition cursor-pointer hover:shadow-md hover:scale-[1.01] ${
@@ -4388,16 +4556,37 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
         guardandoBloqueo={guardandoBloqueo}
       />
 
+      {/* Toast feedback para swipe y drag & drop */}
+      {avisoSwipe && (
+        <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-[60] px-4 py-2 rounded-full bg-[#243320] text-white text-xs font-semibold shadow-xl pointer-events-none">
+          {avisoSwipe}
+        </div>
+      )}
+
       {/* ==================================================================== */}
-      {/* MODAL CONFIGURACIÓN DE HORARIOS, ANTICIPOS & CUENTAS                  */}
+      {/* MODAL CONFIGURACIÓN COMPLETA DEL SPA (SIN VALORES QUEMADOS)           */}
       {/* ==================================================================== */}
-      <ConfigAnticipoModal
+      <ConfiguracionSpaModal
         abierto={modalConfigAnticipoAbierto}
         onClose={() => setModalConfigAnticipoAbierto(false)}
-        configAnticipo={configAnticipo}
-        setConfigAnticipo={setConfigAnticipo}
-        onSubmit={handleGuardarConfigAnticipo}
-        guardando={guardandoConfigAnticipo}
+        config={spaConfigFull}
+        onSaveConfig={handleGuardarSpaConfigFull}
+        especialistas={canchas}
+        servicios={servicios}
+        onRefreshDatos={async () => {
+          await cargarSpaConfigFull();
+          if (typeof cargarInfoSpa === 'function') await cargarInfoSpa();
+          await cargarReservas();
+        }}
+      />
+
+      {/* ==================================================================== */}
+      {/* MODAL VINCULACIÓN WHATSAPP (BAILEYS V7 - SOLO SALIENTES)              */}
+      {/* ==================================================================== */}
+      <WhatsAppVinculacionModal
+        isOpen={modalWhatsAppAbierto}
+        onClose={() => setModalWhatsAppAbierto(false)}
+        onStatusChange={(conectado) => setWhatsappConectado(conectado)}
       />
 
             {/* ==================================================================== */}

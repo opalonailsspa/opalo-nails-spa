@@ -111,13 +111,11 @@ CREATE TABLE IF NOT EXISTS reservas (
     expira_en TIMESTAMPTZ,
     actualizado_en TIMESTAMPTZ DEFAULT NOW(),
     updated_at TIMESTAMPTZ DEFAULT NOW(),
-    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 
-    -- Restricción física anti-solapamiento (evita doble agendamiento para la misma especialista)
-    CONSTRAINT no_solapamiento_citas EXCLUDE USING gist (
-        cancha_id WITH =,
-        tstzrange(fecha_inicio, fecha_fin, '[)') WITH &&
-    ) WHERE (estado IN ('pendiente_pago', 'pendiente_anticipo', 'confirmada', 'completada', 'bloqueada'))
+    -- Nota: El control de traslapes se gestiona dinámicamente desde la UI
+    -- (complejos.reglas_turnos->>'permitir_traslapes'), por lo que no se impone
+    -- una restricción EXCLUDE rígida en PostgreSQL.
 );
 
 -- 2.6 Tabla: pagos_anticipos (Soportes de transferencia y verificación por IA)
@@ -151,6 +149,23 @@ CREATE TABLE IF NOT EXISTS faqs (
     palabras_clave TEXT[],
     activa BOOLEAN NOT NULL DEFAULT true,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- 2.8 Tablas de persistencia y candado para Baileys v7
+CREATE TABLE IF NOT EXISTS wa_auth_keys (
+    session_id VARCHAR(64) NOT NULL DEFAULT 'opalo_primary',
+    key_type VARCHAR(64) NOT NULL,
+    key_id VARCHAR(255) NOT NULL,
+    value_json TEXT NOT NULL,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (session_id, key_type, key_id)
+);
+
+CREATE TABLE IF NOT EXISTS wa_instance_lock (
+    lock_key VARCHAR(64) PRIMARY KEY,
+    owner_id VARCHAR(128) NOT NULL,
+    acquired_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    expires_at TIMESTAMPTZ NOT NULL
 );
 
 -- =================================================================================

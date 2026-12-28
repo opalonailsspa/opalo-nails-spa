@@ -591,82 +591,113 @@ async function obtenerComplejoSpa() {
   return primero;
 }
 
-// Consultar configuración actual de anticipos, cuentas y horario del spa
+// Consultar configuración actual del spa (identidad, horario, anticipos, cuentas y traslapes)
 app.get('/api/spa/config', async (req: Request, res: Response) => {
   try {
     const complejo = await obtenerComplejoSpa();
     if (!complejo) return res.status(404).json({ error: 'Spa no encontrado' });
 
+    const reglas = (complejo.reglas_turnos && typeof complejo.reglas_turnos === 'object')
+      ? complejo.reglas_turnos
+      : {};
     const porcentajeMin = Number(complejo.porcentaje_anticipo_minimo) || 0;
     const exigeAnticipo = porcentajeMin > 0;
     const montoFijo = getMontoAnticipoFijo(complejo);
+    const permitirTraslapes = reglas.permitir_traslapes !== false;
 
     res.json({
+      nombre: complejo.nombre || 'Ópalo Nails Spa',
+      ciudad: complejo.ciudad || 'Pereira, Colombia',
+      direccion: complejo.direccion || '',
+      instagramUrl: complejo.instagram_url || 'https://www.instagram.com/opalo_nailspereira',
+      telefonoContacto: complejo.telefono_contacto || complejo.telefono_whatsapp || '',
       exigeAnticipo,
       montoAnticipoFijo: montoFijo,
       porcentajeAnticipo: montoFijo, // Compatibilidad
-      nequiNumero: complejo.nequi_numero || 'Pendiente por configurar',
-      bancolombiaNumero: complejo.daviplata_numero || 'Pendiente por configurar',
-      titularCuenta: complejo.titular_cuenta || 'Ópalo Nails Spa',
+      nequiNumero: complejo.nequi_numero || '',
+      bancolombiaNumero: complejo.daviplata_numero || '',
+      llaveNumero: (complejo as any).llave_pago || reglas.llave_pago || '',
+      titularCuenta: complejo.titular_cuenta || complejo.nombre || 'Ópalo Nails Spa',
       horaApertura: complejo.hora_apertura ? complejo.hora_apertura.slice(0, 5) : '08:00',
       horaCierre: complejo.hora_cierre ? complejo.hora_cierre.slice(0, 5) : '19:00',
+      permitirTraslapes,
     });
   } catch (error: any) {
     res.status(500).json({ error: error.message });
   }
 });
 
-// Actualizar configuración de anticipos, cuentas y horario del spa desde el Dashboard
+// Actualizar configuración completa del spa desde el Dashboard (sin valores quemados en código)
 app.patch('/api/spa/config', async (req: Request, res: Response) => {
   try {
     const {
+      nombre,
+      ciudad,
+      direccion,
+      instagramUrl,
+      telefonoContacto,
       exigeAnticipo,
       montoAnticipoFijo,
       porcentajeAnticipo,
       nequiNumero,
       bancolombiaNumero,
+      llaveNumero,
       titularCuenta,
       horaApertura,
       horaCierre,
+      permitirTraslapes,
     } = req.body;
+
+    const complejoActual = await obtenerComplejoSpa();
+    if (!complejoActual) return res.status(404).json({ error: 'Spa no encontrado' });
+
+    const reglasActuales = (complejoActual.reglas_turnos && typeof complejoActual.reglas_turnos === 'object')
+      ? { ...complejoActual.reglas_turnos }
+      : {};
 
     const montoFijo = Number(montoAnticipoFijo ?? porcentajeAnticipo);
     const montoFijoValido = !isNaN(montoFijo) && montoFijo > 0 ? montoFijo : 20000;
 
     const updateData: any = {};
+    if (nombre !== undefined && String(nombre).trim()) updateData.nombre = String(nombre).trim().slice(0, 120);
+    if (ciudad !== undefined) updateData.ciudad = String(ciudad).trim().slice(0, 80);
+    if (direccion !== undefined) updateData.direccion = String(direccion).trim().slice(0, 250);
+    if (instagramUrl !== undefined) updateData.instagram_url = String(instagramUrl).trim().slice(0, 300);
+    if (telefonoContacto !== undefined) updateData.telefono_contacto = String(telefonoContacto).trim().slice(0, 30);
+
     if (exigeAnticipo !== undefined) {
-      if (!exigeAnticipo) {
-        updateData.porcentaje_anticipo_minimo = 0;
-      } else {
-        // Marcamos como 1.00 en la base de datos (seguro para NUMERIC(5,2) sin desbordamiento)
-        updateData.porcentaje_anticipo_minimo = 1;
-      }
+      updateData.porcentaje_anticipo_minimo = exigeAnticipo ? 1 : 0;
+      reglasActuales.exige_anticipo = Boolean(exigeAnticipo);
     }
 
-    // Persistir el valor fijo en el campo seguro whatsapp_phone_number_id (VARCHAR que NO es sobreescrito por Baileys)
     if (montoAnticipoFijo !== undefined || porcentajeAnticipo !== undefined || exigeAnticipo !== undefined) {
       updateData.whatsapp_phone_number_id = String(montoFijoValido);
+      reglasActuales.monto_anticipo_fijo = montoFijoValido;
+      reglasActuales.porcentaje_anticipo = montoFijoValido;
     }
 
     if (nequiNumero !== undefined) updateData.nequi_numero = String(nequiNumero).trim();
     if (bancolombiaNumero !== undefined) updateData.daviplata_numero = String(bancolombiaNumero).trim();
     if (titularCuenta !== undefined) updateData.titular_cuenta = String(titularCuenta).trim();
+    if (llaveNumero !== undefined) reglasActuales.llave_pago = String(llaveNumero).trim();
+    if (permitirTraslapes !== undefined) reglasActuales.permitir_traslapes = Boolean(permitirTraslapes);
 
     if (horaApertura !== undefined) {
       const hAper = String(horaApertura).trim().slice(0, 5);
       if (/^\d{2}:\d{2}$/.test(hAper)) {
         updateData.hora_apertura = `${hAper}:00`;
+        reglasActuales.hora_apertura = hAper;
       }
     }
     if (horaCierre !== undefined) {
       const hCier = String(horaCierre).trim().slice(0, 5);
       if (/^\d{2}:\d{2}$/.test(hCier)) {
         updateData.hora_cierre = `${hCier}:00`;
+        reglasActuales.hora_cierre = hCier;
       }
     }
 
-    const complejoActual = await obtenerComplejoSpa();
-    if (!complejoActual) return res.status(404).json({ error: 'Spa no encontrado' });
+    updateData.reglas_turnos = reglasActuales;
 
     const { data, error } = await supabase
       .from('complejos')
@@ -677,22 +708,185 @@ app.patch('/api/spa/config', async (req: Request, res: Response) => {
 
     if (error) throw error;
 
+    const reglasResp = (data.reglas_turnos && typeof data.reglas_turnos === 'object') ? data.reglas_turnos : {};
     const porcResult = Number(data.porcentaje_anticipo_minimo) || 0;
     const finalMontoFijo = getMontoAnticipoFijo(data);
 
     res.json({
       success: true,
       config: {
+        nombre: data.nombre || 'Ópalo Nails Spa',
+        ciudad: data.ciudad || 'Pereira, Colombia',
+        direccion: data.direccion || '',
+        instagramUrl: data.instagram_url || 'https://www.instagram.com/opalo_nailspereira',
+        telefonoContacto: data.telefono_contacto || data.telefono_whatsapp || '',
         exigeAnticipo: porcResult > 0,
         montoAnticipoFijo: finalMontoFijo,
         porcentajeAnticipo: finalMontoFijo,
-        nequiNumero: data.nequi_numero || 'Pendiente por configurar',
-        bancolombiaNumero: data.daviplata_numero || 'Pendiente por configurar',
-        titularCuenta: data.titular_cuenta || 'Ópalo Nails Spa',
+        nequiNumero: data.nequi_numero || '',
+        bancolombiaNumero: data.daviplata_numero || '',
+        llaveNumero: reglasResp.llave_pago || '',
+        titularCuenta: data.titular_cuenta || data.nombre || 'Ópalo Nails Spa',
         horaApertura: data.hora_apertura ? data.hora_apertura.slice(0, 5) : '08:00',
         horaCierre: data.hora_cierre ? data.hora_cierre.slice(0, 5) : '19:00',
+        permitirTraslapes: reglasResp.permitir_traslapes !== false,
       },
     });
+  } catch (error: any) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// CRUD de Especialistas (editable desde la UI del Admin)
+app.get('/api/spa/especialistas', async (_req: Request, res: Response) => {
+  try {
+    const complejo = await obtenerComplejoSpa();
+    if (!complejo) return res.status(404).json({ error: 'Spa no encontrado' });
+    const { data, error } = await supabase
+      .from('canchas')
+      .select('*')
+      .eq('complejo_id', complejo.id)
+      .order('created_at', { ascending: true });
+    if (error) throw error;
+    res.json((data || []).map(enriquecerCancha));
+  } catch (error: any) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+app.post('/api/spa/especialistas', async (req: Request, res: Response) => {
+  try {
+    const complejo = await obtenerComplejoSpa();
+    if (!complejo) return res.status(404).json({ error: 'Spa no encontrado' });
+    const nombre = sanitizeInput(req.body?.nombre, 100);
+    const especialidad = sanitizeInput(req.body?.especialidad || 'Uñas, Cejas y Pestañas', 120);
+    if (!nombre) return res.status(400).json({ error: 'El nombre es obligatorio' });
+
+    const { data, error } = await supabase
+      .from('canchas')
+      .insert({
+        complejo_id: complejo.id,
+        nombre,
+        deporte: 'belleza_unas',
+        tipo: 'general',
+        especialidad,
+        precio_estandar: 46000,
+        precio_pico: 46000,
+        precio_base_hora: 46000,
+        activa: true,
+      })
+      .select()
+      .single();
+    if (error) throw error;
+    res.status(201).json({ success: true, especialista: enriquecerCancha(data) });
+  } catch (error: any) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+app.patch('/api/spa/especialistas/:id', async (req: Request, res: Response) => {
+  const { id } = req.params;
+  if (!esUUIDValido(id)) return res.status(400).json({ error: 'ID inválido' });
+  try {
+    const update: any = {};
+    if (req.body?.nombre !== undefined) update.nombre = sanitizeInput(req.body.nombre, 100);
+    if (req.body?.especialidad !== undefined) update.especialidad = sanitizeInput(req.body.especialidad, 120);
+    if (req.body?.activa !== undefined) update.activa = Boolean(req.body.activa);
+
+    const { data, error } = await supabase
+      .from('canchas')
+      .update(update)
+      .eq('id', id)
+      .select()
+      .single();
+    if (error) throw error;
+    res.json({ success: true, especialista: enriquecerCancha(data) });
+  } catch (error: any) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// CRUD de Servicios y Precios (editable desde la UI del Admin)
+app.get('/api/spa/servicios', async (_req: Request, res: Response) => {
+  try {
+    const complejo = await obtenerComplejoSpa();
+    if (!complejo) return res.status(404).json({ error: 'Spa no encontrado' });
+    const { data, error } = await supabase
+      .from('servicios')
+      .select('*')
+      .eq('complejo_id', complejo.id)
+      .order('orden', { ascending: true })
+      .order('id', { ascending: true });
+    if (error) throw error;
+    res.json(data || []);
+  } catch (error: any) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+app.post('/api/spa/servicios', async (req: Request, res: Response) => {
+  try {
+    const complejo = await obtenerComplejoSpa();
+    if (!complejo) return res.status(404).json({ error: 'Spa no encontrado' });
+    const nombre = sanitizeInput(req.body?.nombre, 140);
+    const categoria = sanitizeInput(req.body?.categoria || 'Uñas Tradicional y Semi', 80);
+    const duracion = Math.max(10, Number(req.body?.duracion) || 60);
+    const precio = Math.max(0, Number(req.body?.precio) || 0);
+    const descripcion = sanitizeInput(req.body?.descripcion || '', 400);
+    if (!nombre) return res.status(400).json({ error: 'El nombre del servicio es obligatorio' });
+
+    const { data, error } = await supabase
+      .from('servicios')
+      .insert({
+        complejo_id: complejo.id,
+        nombre,
+        categoria,
+        duracion,
+        precio,
+        descripcion,
+        activo: true,
+      })
+      .select()
+      .single();
+    if (error) throw error;
+    res.status(201).json({ success: true, servicio: data });
+  } catch (error: any) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+app.patch('/api/spa/servicios/:id', async (req: Request, res: Response) => {
+  const id = Number(req.params.id);
+  if (!Number.isFinite(id)) return res.status(400).json({ error: 'ID de servicio inválido' });
+  try {
+    const update: any = {};
+    if (req.body?.nombre !== undefined) update.nombre = sanitizeInput(req.body.nombre, 140);
+    if (req.body?.categoria !== undefined) update.categoria = sanitizeInput(req.body.categoria, 80);
+    if (req.body?.duracion !== undefined) update.duracion = Math.max(10, Number(req.body.duracion) || 60);
+    if (req.body?.precio !== undefined) update.precio = Math.max(0, Number(req.body.precio) || 0);
+    if (req.body?.descripcion !== undefined) update.descripcion = sanitizeInput(req.body.descripcion, 400);
+    if (req.body?.activo !== undefined) update.activo = Boolean(req.body.activo);
+
+    const { data, error } = await supabase
+      .from('servicios')
+      .update(update)
+      .eq('id', id)
+      .select()
+      .single();
+    if (error) throw error;
+    res.json({ success: true, servicio: data });
+  } catch (error: any) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+app.delete('/api/spa/servicios/:id', async (req: Request, res: Response) => {
+  const id = Number(req.params.id);
+  if (!Number.isFinite(id)) return res.status(400).json({ error: 'ID de servicio inválido' });
+  try {
+    const { error } = await supabase.from('servicios').delete().eq('id', id);
+    if (error) throw error;
+    res.json({ success: true });
   } catch (error: any) {
     res.status(500).json({ error: error.message });
   }
@@ -934,6 +1128,77 @@ app.patch('/api/reservas/:id/estado', async (req: Request, res: Response) => {
   if (error) return res.status(500).json({ error: error.message });
   notificarCambioReservas('UPDATE', { id });
   res.json(data);
+});
+
+// Mover un bloque de cita a otra fecha, hora o especialista (drag & drop del tablero)
+app.patch('/api/reservas/:id/mover', async (req: Request, res: Response) => {
+  const { id } = req.params;
+  if (!esUUIDValido(id)) return res.status(400).json({ error: 'ID de reserva inválido' });
+
+  const { fecha_inicio, fecha_fin, cancha_id, permitir_traslape } = req.body;
+  if (!fecha_inicio || !fecha_fin) {
+    return res.status(400).json({ error: 'Se requieren fecha_inicio y fecha_fin' });
+  }
+  if (cancha_id && !esUUIDValido(cancha_id)) {
+    return res.status(400).json({ error: 'ID de especialista inválido' });
+  }
+
+  try {
+    const complejo = await obtenerComplejoSpa();
+    const permitirGlobal = complejo?.reglas_turnos?.permitir_traslapes !== false;
+    const permiteTraslape = permitir_traslape === true || permitirGlobal;
+
+    const { data: actual, error: errActual } = await supabase
+      .from('reservas')
+      .select('id, cancha_id')
+      .eq('id', id)
+      .single();
+    if (errActual || !actual) return res.status(404).json({ error: 'Cita no encontrada' });
+
+    const destinoCanchaId = cancha_id || actual.cancha_id;
+
+    if (!permiteTraslape) {
+      const { data: solapadas } = await supabase
+        .from('reservas')
+        .select('id')
+        .eq('cancha_id', destinoCanchaId)
+        .neq('id', id)
+        .neq('estado', 'cancelada')
+        .lt('fecha_inicio', fecha_fin)
+        .gt('fecha_fin', fecha_inicio);
+
+      if (solapadas && solapadas.length > 0) {
+        return res.status(409).json({
+          error: 'Esa franja ya está ocupada. Activa "Permitir traslapar citas" en Configuración del Spa si deseas superponerlas.',
+        });
+      }
+    }
+
+    const { data, error } = await supabase
+      .from('reservas')
+      .update({
+        cancha_id: destinoCanchaId,
+        fecha_inicio,
+        fecha_fin,
+      })
+      .eq('id', id)
+      .select('*, canchas(*), clientes(*)')
+      .single();
+
+    if (error) {
+      if (error.code === '23P01') {
+        return res.status(409).json({
+          error: 'La base de datos bloqueó el traslape. Ejecuta la migración database/migrations/002_permitir_traslapes.sql en Supabase para habilitar traslapes libres.',
+        });
+      }
+      return res.status(500).json({ error: error.message });
+    }
+
+    notificarCambioReservas('UPDATE', { id });
+    res.json({ success: true, reserva: data });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
 });
 
 // Actualizar valor total y notas por adicional de servicio (decorados, diseño extra, etc.)
@@ -1724,13 +1989,16 @@ app.post('/api/spa/reservar', bookingLimiter, async (req: Request, res: Response
 
     const dInicio = new Date(`${fecha}T${hora}:00-05:00`);
     const dFin = new Date(dInicio.getTime() + (Number(duracion_minutos) || 60) * 60 * 1000);
+    const permitirGlobal = complejo?.reglas_turnos?.permitir_traslapes !== false;
+    const permiteTraslape = req.body?.permitir_traslape === true || permitirGlobal;
+    const esAdminOrigen = req.body?.origen === 'admin' || req.body?.permitir_hora_pasada === true;
 
-    // 1. Validar que la hora no esté en el pasado
-    if (dInicio.getTime() <= Date.now()) {
+    // 1. Validar que la hora no esté en el pasado (salvo cuando agenda el Admin libremente)
+    if (!esAdminOrigen && dInicio.getTime() <= Date.now()) {
       return res.status(400).json({ error: 'No puedes reservar un horario que ya pasó.' });
     }
 
-    // 2. Buscar reservas activas solapadas en esta franja para evitar duplicados (excluyendo cita anterior si es reagendamiento)
+    // 2. Buscar reservas activas solapadas en esta franja (respetando la opción de traslapar citas)
     const { data: reservasSolapadas } = await supabase
       .from('reservas')
       .select('id, cancha_id, fecha_inicio, fecha_fin')
@@ -1746,9 +2014,9 @@ app.post('/api/spa/reservar', bookingLimiter, async (req: Request, res: Response
     let empleadaAsignada: any;
 
     if (cancha_id) {
-      if (ocupadasIds.includes(cancha_id)) {
+      if (!permiteTraslape && ocupadasIds.includes(cancha_id)) {
         return res.status(409).json({
-          error: 'La manicurista seleccionada ya tiene una cita agendada en este horario. Por favor elige otra hora o especialista.',
+          error: 'La especialista seleccionada ya tiene una cita agendada en este horario. Activa "Permitir traslapar citas" en Configuración del Spa para superponerla.',
         });
       }
       empleadaAsignada = enriquecerCancha(listaEmpleadas.find(e => e.id === cancha_id));
