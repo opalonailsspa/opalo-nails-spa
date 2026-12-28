@@ -46,6 +46,8 @@ export interface BotResponse {
   texto: string;
   interactive?: BotInteractiveMessage | BotCtaUrlMessage;
   urlRedirect?: string;
+  pausarBot?: boolean;
+  esDerivacionAsesor?: boolean;
 }
 
 interface UserSession {

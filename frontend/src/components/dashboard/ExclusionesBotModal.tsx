@@ -146,7 +146,7 @@ export const ExclusionesBotModal: React.FC<ExclusionesBotModalProps> = ({
                   <button
                     type="submit"
                     disabled={guardandoExclusion}
-                    className="px-4 py-2 bg-gradient-to-r from-[#2E5A44] to-[#C5A059] hover:from-[#224433] hover:to-[#A68443] text-white text-xs font-bold rounded-xl transition shadow-xs cursor-pointer flex items-center gap-1.5 disabled:opacity-50 active:scale-95"
+                    className="px-4 py-2 bg-gradient-to-r from-[#2E5A44] to-[#C5A059] hover:from-[#224433] hover:to-[#3A6B52] text-white text-xs font-bold rounded-xl transition shadow-xs cursor-pointer flex items-center gap-1.5 disabled:opacity-50 active:scale-95"
                   >
                     {guardandoExclusion ? (
                       <>

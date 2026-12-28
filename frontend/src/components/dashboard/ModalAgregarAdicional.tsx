@@ -203,7 +203,7 @@ export const ModalAgregarAdicional: React.FC<ModalAgregarAdicionalProps> = ({
               <button
                 type="submit"
                 disabled={guardando || montoNum <= 0}
-                className="flex-1 py-2.5 rounded-xl bg-gradient-to-r from-[#2E5A44] to-[#C5A059] hover:from-[#224433] hover:to-[#A68443] text-white font-bold text-xs transition flex items-center justify-center gap-1.5 shadow-md cursor-pointer active:scale-95 disabled:opacity-50"
+                className="flex-1 py-2.5 rounded-xl bg-gradient-to-r from-[#2E5A44] to-[#C5A059] hover:from-[#224433] hover:to-[#3A6B52] text-white font-bold text-xs transition flex items-center justify-center gap-1.5 shadow-md cursor-pointer active:scale-95 disabled:opacity-50"
               >
                 {guardando ? (
                   <>

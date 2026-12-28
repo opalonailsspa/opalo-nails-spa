@@ -9,7 +9,6 @@ import {
   IconPlus,
   IconLogout,
   IconChartBar,
-  IconArrowLeft,
   IconLoader2,
   IconExternalLink,
   IconLock,
@@ -24,13 +23,34 @@ import {
   IconSettings,
 } from '@tabler/icons-react';
 import { supabase } from '../config/supabase';
+import {
+  verifyPinHash,
+  ADMIN_MASTER_PIN_HASH,
+  HASH_ACCESO_ADMIN_OPALO,
+  HASH_ACCESO_STAFF_OPALO,
+  obtenerHeadersStaff,
+} from '../utils/security';
+import { formatearHora12, formatearRangoHoras12 } from '../utils/formatoHora';
+import {
+  esTarifaDesdeDiciembre,
+  normalizarNombreServicioTarifa,
+  obtenerFechaBogotaIso,
+  obtenerPrecioServicioParaFecha,
+} from '../utils/tarifas';
+export { formatearHora12, formatearRangoHoras12 };
 import { BloquearHorarioModal } from './dashboard/BloquearHorarioModal';
-import { ConfiguracionSpaModal, SpaConfigFull } from './dashboard/ConfiguracionSpaModal';
-import { WhatsAppVinculacionModal } from './dashboard/WhatsAppVinculacionModal';
+import { ConfigAnticipoModal } from './dashboard/ConfigAnticipoModal';
 import { AgendarCitaModal } from './dashboard/AgendarCitaModal';
+import { SelectorFechaOpalo, SelectorMesOpalo } from './dashboard/SelectorFechaOpalo';
 import { ExclusionesBotModal } from './dashboard/ExclusionesBotModal';
-import { DetalleCitaPopover, sumarAdicionalesCita } from './dashboard/DetalleCitaPopover';
+import {
+  DetalleCitaPopover,
+  sumarAdicionalesCita,
+  esPorConfirmar,
+  type OpcionHorarioCita,
+} from './dashboard/DetalleCitaPopover';
 import { ModalAgregarAdicional } from './dashboard/ModalAgregarAdicional';
+import { WhatsAppVinculacionModal } from './dashboard/WhatsAppVinculacionModal';
 
 interface Cancha {
   id: string;
@@ -46,6 +66,8 @@ interface Reserva {
   cliente_id?: string;
   fecha_inicio: string;
   fecha_fin: string;
+  db_fecha_inicio?: string;
+  db_fecha_fin?: string;
   estado: 'pendiente_pago' | 'pendiente_anticipo' | 'confirmada' | 'cancelada' | 'completada' | 'bloqueada';
   valor_total: number;
   valor_anticipo_requerido: number;
@@ -67,6 +89,7 @@ interface Servicio {
   categoria: string;
   duracion: number;
   precio: number;
+  precioDiciembre?: number;
   descripcion: string;
 }
 
@@ -76,7 +99,7 @@ export interface StaffProfile {
   nombre: string;
   alias: string;
   rol: 'admin' | 'manicurista';
-  pin: string;
+  pinHash: string;
   descripcion: string;
   avatar: string;
   foto?: string;
@@ -93,7 +116,7 @@ const PERFILES_SPA_CONFIG: Omit<StaffProfile, 'canchaId'>[] = [
     nombre: 'Administradora',
     alias: 'Administradora (Supervisión & General)',
     rol: 'admin',
-    pin: '1234',
+    pinHash: HASH_ACCESO_ADMIN_OPALO,
     descripcion: 'Acceso Total: Supervisión de todas las tablas, métricas de reservas y agendamiento exclusivo.',
     avatar: '👑',
     colorBadge: 'bg-[#E8F0E5] text-[#2E5A44] border-[#C5D6BE]',
@@ -104,10 +127,10 @@ const PERFILES_SPA_CONFIG: Omit<StaffProfile, 'canchaId'>[] = [
     nombre: 'Especialista 1',
     alias: 'Especialista 1',
     rol: 'manicurista',
-    pin: '1234',
+    pinHash: HASH_ACCESO_STAFF_OPALO,
     descripcion: 'Vista personal de turnos del día y gestión de atención de clientas asignadas.',
     avatar: '✨',
-    colorBadge: 'bg-[#F5F8F4] text-[#C5A059] border-[#C5D6BE]',
+    colorBadge: 'bg-[#F5F8F4] text-[#2E5A44] border-[#C5D6BE]',
   },
   {
     id: 'staff-m2',
@@ -115,10 +138,10 @@ const PERFILES_SPA_CONFIG: Omit<StaffProfile, 'canchaId'>[] = [
     nombre: 'Especialista 2',
     alias: 'Especialista 2',
     rol: 'manicurista',
-    pin: '1234',
+    pinHash: HASH_ACCESO_STAFF_OPALO,
     descripcion: 'Vista personal de turnos del día y gestión de atención de clientas asignadas.',
     avatar: '🌸',
-    colorBadge: 'bg-[#F5F8F4] text-[#C5A059] border-[#C5D6BE]',
+    colorBadge: 'bg-[#F5F8F4] text-[#2E5A44] border-[#C5D6BE]',
   },
   {
     id: 'staff-m3',
@@ -126,10 +149,10 @@ const PERFILES_SPA_CONFIG: Omit<StaffProfile, 'canchaId'>[] = [
     nombre: 'Especialista 3',
     alias: 'Especialista 3',
     rol: 'manicurista',
-    pin: '1234',
+    pinHash: HASH_ACCESO_STAFF_OPALO,
     descripcion: 'Vista personal de turnos del día y gestión de atención de clientas asignadas.',
     avatar: '💅',
-    colorBadge: 'bg-[#F5F8F4] text-[#C5A059] border-[#C5D6BE]',
+    colorBadge: 'bg-[#F5F8F4] text-[#2E5A44] border-[#C5D6BE]',
   },
   {
     id: 'staff-m4',
@@ -137,18 +160,11 @@ const PERFILES_SPA_CONFIG: Omit<StaffProfile, 'canchaId'>[] = [
     nombre: 'Especialista 4',
     alias: 'Especialista 4',
     rol: 'manicurista',
-    pin: '1234',
+    pinHash: HASH_ACCESO_STAFF_OPALO,
     descripcion: 'Vista personal de turnos del día y gestión de atención de clientas asignadas.',
     avatar: '🌿',
-    colorBadge: 'bg-[#F5F8F4] text-[#C5A059] border-[#C5D6BE]',
+    colorBadge: 'bg-[#F5F8F4] text-[#2E5A44] border-[#C5D6BE]',
   },
-];
-
-const CANCHAS_POR_DEFECTO: Cancha[] = [
-  { id: 'esp-1', nombre: 'Especialista 1', activa: true },
-  { id: 'esp-2', nombre: 'Especialista 2', activa: true },
-  { id: 'esp-3', nombre: 'Especialista 3', activa: true },
-  { id: 'esp-4', nombre: 'Especialista 4', activa: true },
 ];
 
 interface Props {
@@ -178,9 +194,7 @@ function obtenerServicioCita(cita: Reserva): string {
   if (matchSvc && matchSvc[1]) {
     return matchSvc[1].trim();
   }
-
-  // Deducción inteligente si las notas no contienen el tag Servicio:
-  const notasLower = (cita.notas || '').toLowerCase();
+  const notasLower = (cita.notas || '').replace(/\[HORARIO_REAL:[^\]]+\]/gi, '').toLowerCase();
   const serviciosConocidos = [
     'pestañas pelo a pelo volumen ruso', 'pestañas pelo a pelo volumen brasileño',
     'pestañas pelo a pelo efecto pestañina', 'pestañas pelo a pelo clásicas',
@@ -191,14 +205,13 @@ function obtenerServicioCita(cita: Reserva): string {
     'sistema press on', 'retoque de acrílico o press on', 'retiro de acrílico definitivo',
     'retiro definitivo semipermanente', 'manicura semipermanente full', 'manicura solo tono',
     'pedicura semi', 'dipping + semi', 'base ruber', 'manicura tradicional',
-    'pedicura tradicional', 'limpieza', 'pestañas', 'cejas', 'uñas'
+    'pedicura tradicional', 'limpieza', 'uña esculpida', 'uña acrílica con tip',
+    'uña press on o recubrimiento', 'uña en semipermanente'
   ];
   const encontrados = serviciosConocidos.filter((nombre) => notasLower.includes(nombre));
   if (encontrados.length > 0) {
     return encontrados.map((e) => e.charAt(0).toUpperCase() + e.slice(1)).join(' + ');
   }
-
-  // Deducción por valor monetario oficial de Ópalo Nails Spa
   const v = Number(cita.valor_total || 0);
   if (v === 110000) return 'Pestañas pelo a pelo volumen ruso';
   if (v === 100000) return 'Acrílicas esculpidas / Pestañas Híbridas o 3D';
@@ -218,8 +231,7 @@ function obtenerServicioCita(cita: Reserva): string {
   if (v === 13000) return 'Limpieza';
   if (v === 10000) return 'Bigote con hilo / Uña esculpida';
   if (v === 8000) return 'Henna / Bigote con cera / Retiro semi';
-
-  return 'Servicio de Uñas, Cejas o Pestañas';
+  return 'Servicio de Spa';
 }
 
 // Extrae el motivo y responsable del bloqueo
@@ -239,7 +251,7 @@ function obtenerDetalleBloqueo(cita: Reserva): { motivo: string; por: string } {
 export function calcularHorasOpcionesBloqueo(
   horaApertura: string = '08:00',
   horaCierre: string = '19:00',
-  intervaloMinutos: number = 30
+  intervaloMinutos: number = 60
 ): string[] {
   const [aperH, aperM] = (horaApertura || '08:00').split(':').map(Number);
   const [cierH, cierM] = (horaCierre || '19:00').split(':').map(Number);
@@ -259,7 +271,7 @@ export function calcularHorasOpcionesBloqueo(
 export const HORAS_OPCIONES_BLOQUEO = (
   horaApertura: string = '08:00',
   horaCierre: string = '19:00',
-  intervaloMinutos: number = 30
+  intervaloMinutos: number = 60
 ): string[] => calcularHorasOpcionesBloqueo(horaApertura, horaCierre, intervaloMinutos);
 
 export function calcularHorasTimeline(horaApertura: string = '08:00', horaCierre: string = '19:00'): number[] {
@@ -274,63 +286,24 @@ export function calcularHorasTimeline(horaApertura: string = '08:00', horaCierre
 
 const ALTURA_HORA_PX = 88;
 
-function formatearHora12(hora24: number): string {
-  if (hora24 === 12) return 'Mediodía';
-  const periodo = hora24 < 12 ? 'a.m.' : 'p.m.';
-  const h12 = hora24 % 12 === 0 ? 12 : hora24 % 12;
-  return `${h12} ${periodo}`;
-}
-
-// Función normalizadora para garantizar fechas válidas en Safari/móviles y zona horaria Colombia
-function normalizarIsoBogota(isoStr: string): string {
-  if (!isoStr) return '';
-  const trimmed = isoStr.trim();
-  let s = trimmed.includes(' ') && !trimmed.includes('T') ? trimmed.replace(' ', 'T') : trimmed;
-  if (!s.endsWith('Z') && !/[+-]\d{2}(:\d{2})?$/.test(s)) {
-    s += '-05:00';
-  }
-  return s;
-}
-
-// Función para parsear fechas de forma segura en todos los navegadores (evita desfases de UTC)
-function parsearFechaBogotaIso(isoStr: string): string {
-  if (!isoStr) return '';
-  try {
-    const trimmed = isoStr.trim();
-    if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed;
-    const s = normalizarIsoBogota(trimmed);
-    const d = new Date(s);
-    if (isNaN(d.getTime())) return '';
-    return d.toLocaleDateString('en-CA', { timeZone: 'America/Bogota' });
-  } catch {
-    return '';
-  }
-}
-
-// Funciones para calcular la hora en Colombia (America/Bogota, UTC-5)
+// Funciones para calcular la hora en Colombia (America/Bogota, UTC-5 fijo todo el año)
 function obtenerHoraMinutosBogota(isoStr: string): string {
   try {
-    if (!isoStr) return '08:00';
-    const s = normalizarIsoBogota(isoStr);
-    const d = new Date(s);
+    const d = new Date(isoStr);
     if (isNaN(d.getTime())) return '08:00';
-    return d.toLocaleTimeString('es-CO', {
-      timeZone: 'America/Bogota',
-      hour: '2-digit',
-      minute: '2-digit',
-      hour12: false,
-    });
+    const bogota = new Date(d.getTime() - 5 * 60 * 60 * 1000);
+    return bogota.toISOString().slice(11, 16);
   } catch {
     return '08:00';
   }
 }
 
-// Minutos desde la apertura en Colombia (por defecto horaBaseApertura = 8:00 AM)
+// Minutos desde la hora base del timeline en Colombia
 function obtenerMinutosDesdeAperturaBogota(isoStr: string, horaBaseApertura: number = 8): number {
   try {
     const horaStr = obtenerHoraMinutosBogota(isoStr);
     const [h, m] = horaStr.split(':').map((n) => parseInt(n, 10));
-    return (h - horaBaseApertura) * 60 + (m || 0);
+    return (h - horaBaseApertura) * 60 + m;
   } catch {
     return 0;
   }
@@ -340,54 +313,13 @@ function obtenerMinutosDesdeAperturaBogota(isoStr: string, horaBaseApertura: num
 function obtenerDuracionMinutosCita(inicioIso: string, finIso?: string): number {
   if (!finIso) return 45;
   try {
-    const tIni = new Date(normalizarIsoBogota(inicioIso)).getTime();
-    const tFin = new Date(normalizarIsoBogota(finIso)).getTime();
+    const tIni = new Date(inicioIso).getTime();
+    const tFin = new Date(finIso).getTime();
     if (isNaN(tIni) || isNaN(tFin) || tFin <= tIni) return 45;
     return Math.max(15, Math.round((tFin - tIni) / 60000));
   } catch {
     return 45;
   }
-}
-
-// Función robusta para vincular una cita/bloqueo con la especialista correspondiente
-function reservaCorrespondeACancha(
-  r: Reserva,
-  cancha: Cancha,
-  indiceCancha?: number
-): boolean {
-  if (!r) return false;
-  // 1. Coincidencia directa por ID
-  if (r.cancha_id && (r.cancha_id === cancha.id || r.canchas?.id === cancha.id)) {
-    return true;
-  }
-
-  // 2. Coincidencia por nombre normalizado (soporta 'Manicurista X' y 'Especialista X')
-  const nombreCancha = (cancha.nombre || '').toLowerCase();
-  const nombreReservaCancha = (r.canchas?.nombre || '').toLowerCase();
-
-  if (nombreReservaCancha && nombreCancha) {
-    if (
-      nombreReservaCancha === nombreCancha ||
-      nombreReservaCancha.includes(nombreCancha) ||
-      nombreCancha.includes(nombreReservaCancha)
-    ) {
-      return true;
-    }
-  }
-
-  // 3. Coincidencia por número de especialista / manicurista (1, 2, 3, 4)
-  const numCancha =
-    (nombreCancha.match(/\b([1-4])\b/) || [])[1] ||
-    (cancha.id.match(/([1-4])/) || [])[1] ||
-    (indiceCancha !== undefined && indiceCancha >= 0 && indiceCancha < 4 ? String(indiceCancha + 1) : null);
-
-  const numReserva = (nombreReservaCancha.match(/\b([1-4])\b/) || [])[1];
-
-  if (numCancha && numReserva && numCancha === numReserva) {
-    return true;
-  }
-
-  return false;
 }
 
 interface CitaPosicionada {
@@ -396,6 +328,127 @@ interface CitaPosicionada {
   height: number;
   colIndex: number;
   totalCols: number;
+}
+
+interface DragCitaSemanalState {
+  modo: 'semanal' | 'diaria';
+  cita: Reserva;
+  duracionMinutos: number;
+  alturaPx: number;
+  fechaOriginalIso: string;
+  minInicioOriginal: number;
+  targetFechaIso: string;
+  targetDayIndex: number;
+  targetMinInicio: number;
+  rawTopPx: number;
+  snappedTopPx: number;
+  esValido: boolean;
+  motivoInvalido: string | null;
+  esTraslapeParcial?: boolean;
+}
+
+const REGEX_HORARIO_REAL = /\[HORARIO_REAL:([^|\]]+)\|([^\]]+)\]/i;
+const REGEX_HORARIO_REAL_CLEAN = /\s*\|?\s*\[HORARIO_REAL:[^\]]+\]/gi;
+const MIN_NO_TRASLAPE_MS = 15 * 60 * 1000;
+const ESTADOS_EXCLUSION_DB = new Set(['pendiente_pago', 'pendiente_anticipo', 'confirmada', 'bloqueada']);
+
+function hidratarHorarioRealReserva(r: Reserva): Reserva {
+  if (!r) return r;
+  const base: Reserva = {
+    ...r,
+    db_fecha_inicio: r.db_fecha_inicio || r.fecha_inicio,
+    db_fecha_fin: r.db_fecha_fin || r.fecha_fin,
+  };
+  const match = (r.notas || '').match(REGEX_HORARIO_REAL);
+  if (match && match[1] && match[2]) {
+    const iniMs = new Date(match[1].trim()).getTime();
+    const finMs = new Date(match[2].trim()).getTime();
+    if (!isNaN(iniMs) && !isNaN(finMs) && finMs > iniMs) {
+      return {
+        ...base,
+        fecha_inicio: new Date(iniMs).toISOString(),
+        fecha_fin: new Date(finMs).toISOString(),
+      };
+    }
+  }
+  return base;
+}
+
+function calcularPersistenciaTraslapeFallback(params: {
+  idReserva: string;
+  canchaId: string;
+  dInicio: Date;
+  dFin: Date;
+  notasActuales?: string;
+  todasReservas: Reserva[];
+}): { dbFechaInicio: string; dbFechaFin: string; notasFinal: string } | null {
+  const { idReserva, canchaId, dInicio, dFin, notasActuales, todasReservas } = params;
+  const slotStart = dInicio.getTime();
+  const slotEnd = dFin.getTime();
+
+  const dbOcupados = (todasReservas || [])
+    .filter(
+      (o) =>
+        o &&
+        o.id !== idReserva &&
+        o.cancha_id === canchaId &&
+        o.estado !== 'cancelada' &&
+        ESTADOS_EXCLUSION_DB.has(String(o.estado || '')) &&
+        (o.db_fecha_inicio || o.fecha_inicio)
+    )
+    .map((o) => {
+      const s = new Date(o.db_fecha_inicio || o.fecha_inicio).getTime();
+      const e = new Date(o.db_fecha_fin || o.fecha_fin || s + 45 * 60000).getTime();
+      return { start: s, end: e };
+    })
+    .filter((iv) => iv.start < slotEnd && iv.end > slotStart)
+    .sort((a, b) => a.start - b.start);
+
+  let segmentosLibres: Array<{ start: number; end: number }> = [{ start: slotStart, end: slotEnd }];
+  for (const occ of dbOcupados) {
+    const siguientes: Array<{ start: number; end: number }> = [];
+    for (const seg of segmentosLibres) {
+      if (occ.end <= seg.start || occ.start >= seg.end) {
+        siguientes.push(seg);
+      } else {
+        if (occ.start > seg.start) siguientes.push({ start: seg.start, end: occ.start });
+        if (occ.end < seg.end) siguientes.push({ start: occ.end, end: seg.end });
+      }
+    }
+    segmentosLibres = siguientes;
+  }
+
+  if (segmentosLibres.length === 0) return null;
+  segmentosLibres.sort((a, b) => b.end - b.start - (a.end - a.start));
+  const mejor = segmentosLibres[0];
+  if (mejor.end <= mejor.start) return null;
+
+  const notasLimpias = String(notasActuales || '')
+    .replace(REGEX_HORARIO_REAL_CLEAN, '')
+    .trim();
+  const realStartIso = dInicio.toISOString();
+  const realEndIso = dFin.toISOString();
+  const requiereTagReal = mejor.start !== slotStart || mejor.end !== slotEnd;
+
+  return {
+    dbFechaInicio: new Date(mejor.start).toISOString(),
+    dbFechaFin: new Date(mejor.end).toISOString(),
+    notasFinal: requiereTagReal
+      ? `${notasLimpias ? `${notasLimpias} | ` : ''}[HORARIO_REAL:${realStartIso}|${realEndIso}]`
+      : notasLimpias,
+  };
+}
+
+function formatearMinutosAHHMM(horaAperturaBase: number, minDesdeApertura: number): string {
+  const totalMin = Math.max(0, Math.round(horaAperturaBase * 60 + minDesdeApertura));
+  const hh = String(Math.floor(totalMin / 60)).padStart(2, '0');
+  const mm = String(totalMin % 60).padStart(2, '0');
+  return `${hh}:${mm}`;
+}
+
+/** Indica si una fecha YYYY-MM-DD cae en domingo regular cerrado (diciembre sí abre domingos). */
+function esDomingoCerradoIso(fechaIso: string): boolean {
+  return new Date(`${fechaIso}T12:00:00-05:00`).getDay() === 0 && !/^\d{4}-12-/.test(fechaIso);
 }
 
 function calcularPosicionesCitas(citas: Reserva[], horaBaseApertura: number = 8): CitaPosicionada[] {
@@ -471,7 +524,15 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
   const [perfilActual, setPerfilActual] = useState<StaffProfile | null>(() => {
     try {
       const g = localStorage.getItem('opalo_staff_profile');
-      return g ? JSON.parse(g) : null;
+      if (!g) return null;
+      const parsed = JSON.parse(g);
+      // Sanitizar para eliminar cualquier clave de PIN plano heredada o pinHash
+      if (parsed && ('pin' in parsed || 'pinHash' in parsed)) {
+        delete parsed.pin;
+        delete parsed.pinHash;
+        localStorage.setItem('opalo_staff_profile', JSON.stringify(parsed));
+      }
+      return parsed;
     } catch {
       return null;
     }
@@ -484,10 +545,13 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
     rect: { top: number; left: number; right: number; bottom: number; width: number; height: number };
   } | null>(null);
   const popoverTimeoutRef = useRef<any>(null);
+  const popoverWrapperRef = useRef<HTMLDivElement | null>(null);
+  const popoverEditandoHoraRef = useRef<boolean>(false);
 
-  const abrirPopoverCita = (cita: Reserva, e: React.MouseEvent) => {
+  const abrirPopoverDesdeElemento = (cita: Reserva, el: HTMLElement) => {
     if (popoverTimeoutRef.current) clearTimeout(popoverTimeoutRef.current);
-    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    popoverEditandoHoraRef.current = false;
+    const r = el.getBoundingClientRect();
     setPopoverCita({
       cita,
       rect: {
@@ -501,8 +565,15 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
     });
   };
 
+  const abrirPopoverCita = (cita: Reserva, e: React.MouseEvent) => {
+    if (popoverEditandoHoraRef.current) return;
+    abrirPopoverDesdeElemento(cita, e.currentTarget as HTMLElement);
+  };
+
   const cerrarPopoverCita = () => {
+    if (popoverEditandoHoraRef.current) return;
     popoverTimeoutRef.current = setTimeout(() => {
+      if (popoverEditandoHoraRef.current) return;
       setPopoverCita(null);
     }, 200);
   };
@@ -510,6 +581,19 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
   const mantenerPopoverCita = () => {
     if (popoverTimeoutRef.current) clearTimeout(popoverTimeoutRef.current);
   };
+
+  useEffect(() => {
+    if (!popoverCita) return;
+    const handleOutsidePointerDown = (ev: PointerEvent) => {
+      const target = ev.target as HTMLElement | null;
+      if (!target) return;
+      if (popoverWrapperRef.current && popoverWrapperRef.current.contains(target)) return;
+      if (target.closest('[data-cita-sem-card="true"]')) return;
+      setPopoverCita(null);
+    };
+    window.addEventListener('pointerdown', handleOutsidePointerDown);
+    return () => window.removeEventListener('pointerdown', handleOutsidePointerDown);
+  }, [popoverCita]);
 
 
 
@@ -520,7 +604,7 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
     return () => clearInterval(timer);
   }, []);
 
-  const [canchas, setCanchas] = useState<Cancha[]>(CANCHAS_POR_DEFECTO);
+  const [canchas, setCanchas] = useState<Cancha[]>([]);
   const [servicios, setServicios] = useState<Servicio[]>([]);
   const [reservas, setReservas] = useState<Reserva[]>([]);
   const [cargando, setCargando] = useState(false);
@@ -550,10 +634,16 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
     return `${y}-${m}`;
   });
 
-  // Modal Login PIN
+  // Modal Login PIN (Siempre inicializado vacío, nunca pre-llenado)
   const [modalPinPerfil, setModalPinPerfil] = useState<StaffProfile | null>(null);
-  const [pinIngresado, setPinIngresado] = useState('1234');
+  const [pinIngresado, setPinIngresado] = useState('');
   const [errorPin, setErrorPin] = useState<string | null>(null);
+
+  // Asegurar que bajo ninguna circunstancia persista o se auto-llene la clave al abrir/cambiar de perfil
+  useEffect(() => {
+    setPinIngresado('');
+    setErrorPin(null);
+  }, [modalPinPerfil]);
 
   // Modal Agendar Cita (Solo Admin)
   const [modalAgendarAbierto, setModalAgendarAbierto] = useState(false);
@@ -601,7 +691,9 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
   const cargarExclusionesBot = async () => {
     try {
       setCargandoExclusiones(true);
-      const res = await fetch('/api/bot/exclusiones');
+      const res = await fetch('/api/bot/exclusiones', {
+        headers: obtenerHeadersStaff(),
+      });
       if (res.ok) {
         const data = await res.json();
         setExclusionesBot(data.exclusiones || []);
@@ -620,6 +712,7 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
     porcentajeAnticipo?: number;
     nequiNumero: string;
     bancolombiaNumero: string;
+    llaveNumero?: string;
     titularCuenta: string;
     horaApertura: string;
     horaCierre: string;
@@ -629,38 +722,48 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
     porcentajeAnticipo: 20000,
     nequiNumero: '',
     bancolombiaNumero: '',
-    titularCuenta: 'Ópalo Nails Spa',
+    llaveNumero: '',
+    titularCuenta: '',
     horaApertura: '08:00',
     horaCierre: '19:00',
   });
   const [modalConfigAnticipoAbierto, setModalConfigAnticipoAbierto] = useState(false);
-  const [modalWhatsAppAbierto, setModalWhatsAppAbierto] = useState(false);
-  const [whatsappConectado, setWhatsappConectado] = useState(false);
-  const [dragCitaId, setDragCitaId] = useState<string | null>(null);
-  const [dragOverColId, setDragOverColId] = useState<string | null>(null);
-  const [avisoSwipe, setAvisoSwipe] = useState<string | null>(null);
-  const touchInicioRef = useRef<{ x: number; y: number } | null>(null);
-  const [spaConfigFull, setSpaConfigFull] = useState<SpaConfigFull>({
-    nombre: 'Ópalo Nails Spa',
-    ciudad: 'Pereira, Colombia',
-    direccion: '',
-    instagramUrl: 'https://www.instagram.com/opalo_nailspereira',
-    telefonoContacto: '',
-    exigeAnticipo: false,
-    montoAnticipoFijo: 20000,
-    nequiNumero: '',
-    bancolombiaNumero: '',
-    llaveNumero: '',
-    titularCuenta: 'Ópalo Nails Spa',
-    horaApertura: '08:00',
-    horaCierre: '19:00',
-    permitirTraslapes: true,
-  });
+  const [guardandoConfigAnticipo, setGuardandoConfigAnticipo] = useState(false);
   const [procesandoAccionAnticipo, setProcesandoAccionAnticipo] = useState<string | null>(null);
 
   // Estado para el modal de añadir servicio adicional (decorados, cristales, diseño extra)
   const [citaParaAdicional, setCitaParaAdicional] = useState<Reserva | null>(null);
   const [guardandoAdicional, setGuardandoAdicional] = useState(false);
+
+  // Estado para el Modal de Vinculación y QR de WhatsApp (Exclusivo Administradora)
+  const [modalWhatsAppAbierto, setModalWhatsAppAbierto] = useState(false);
+  const [whatsappConectado, setWhatsappConectado] = useState<boolean | null>(null);
+
+  // Sondeo inicial y discreto de conexión de WhatsApp para el badge del botón
+  useEffect(() => {
+    let montado = true;
+    const verificarWhatsAppBadge = async () => {
+      try {
+        const res = await fetch(`/api/baileys/status?_t=${Date.now()}`, {
+          headers: obtenerHeadersStaff(),
+        });
+        if (!res.ok) return;
+        const d = await res.json();
+        const status = d.status || d.baileys?.status;
+        if (montado) {
+          setWhatsappConectado(status === 'CONECTADO');
+        }
+      } catch {
+        // Silencioso para no interferir
+      }
+    };
+    verificarWhatsAppBadge();
+    const interval = setInterval(verificarWhatsAppBadge, 45000); // Chequeo ligero cada 45s
+    return () => {
+      montado = false;
+      clearInterval(interval);
+    };
+  }, []);
 
   const abrirModalAdicional = (cita: Reserva) => {
     setCitaParaAdicional(cita);
@@ -676,27 +779,16 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
       const notaExtra = ` | ✨ Adicional: +$${monto.toLocaleString('es-CO')} [ADICIONAL:${monto}]`;
       const nuevasNotas = (citaActual.notas || '') + notaExtra;
 
-      let apiOk = false;
-      try {
-        const res = await fetch(`/api/reservas/${reservaId}/adicional`, {
-          method: 'PATCH',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ valor_total: nuevoValorTotal, notas: nuevasNotas }),
-        });
-        if (res.ok) apiOk = true;
-      } catch {}
+      const { error } = await supabase
+        .from('reservas')
+        .update({
+          valor_total: nuevoValorTotal,
+          notas: nuevasNotas,
+          actualizado_en: new Date().toISOString(),
+        })
+        .eq('id', reservaId);
 
-      if (!apiOk) {
-        const { error } = await supabase
-          .from('reservas')
-          .update({
-            valor_total: nuevoValorTotal,
-            notas: nuevasNotas,
-          })
-          .eq('id', reservaId);
-
-        if (error) throw error;
-      }
+      if (error) throw error;
 
       // Actualizar estado local de reservas
       setReservas((prev) =>
@@ -735,27 +827,16 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
         .replace(/\[ADICIONAL:\d+\]/gi, '')
         .trim();
 
-      let apiOk = false;
-      try {
-        const res = await fetch(`/api/reservas/${cita.id}/adicional`, {
-          method: 'PATCH',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ valor_total: nuevoValorTotal, notas: nuevasNotas }),
-        });
-        if (res.ok) apiOk = true;
-      } catch {}
+      const { error } = await supabase
+        .from('reservas')
+        .update({
+          valor_total: nuevoValorTotal,
+          notas: nuevasNotas,
+          actualizado_en: new Date().toISOString(),
+        })
+        .eq('id', cita.id);
 
-      if (!apiOk) {
-        const { error } = await supabase
-          .from('reservas')
-          .update({
-            valor_total: nuevoValorTotal,
-            notas: nuevasNotas,
-          })
-          .eq('id', cita.id);
-
-        if (error) throw error;
-      }
+      if (error) throw error;
 
       setReservas((prev) =>
         prev.map((r) =>
@@ -783,7 +864,9 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
 
   const cargarConfigAnticipo = async () => {
     try {
-      const res = await fetch('/api/spa/config');
+      const res = await fetch('/api/spa/config', {
+        headers: obtenerHeadersStaff(),
+      });
       if (res.ok) {
         const d = await res.json();
         const montoFijo = Number(d.montoAnticipoFijo ?? d.porcentajeAnticipo) || 20000;
@@ -793,7 +876,8 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
           porcentajeAnticipo: montoFijo,
           nequiNumero: d.nequiNumero || '',
           bancolombiaNumero: d.bancolombiaNumero || '',
-          titularCuenta: d.titularCuenta || 'Ópalo Nails Spa',
+          llaveNumero: d.llaveNumero || '',
+          titularCuenta: d.titularCuenta || '',
           horaApertura: d.horaApertura || '08:00',
           horaCierre: d.horaCierre || '19:00',
         });
@@ -803,13 +887,36 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
     }
   };
 
+  const handleGuardarConfigAnticipo = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setGuardandoConfigAnticipo(true);
+    try {
+      const res = await fetch('/api/spa/config', {
+        method: 'PATCH',
+        headers: obtenerHeadersStaff({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify(configAnticipo),
+      });
+      if (res.ok) {
+        try { sessionStorage.removeItem('opalo_bootstrap'); } catch {}
+        setModalConfigAnticipoAbierto(false);
+        cargarReservas();
+      } else {
+        console.error('No se pudo guardar la configuración.');
+      }
+    } catch (err: any) {
+      console.error('Error guardando configuración:', err.message);
+    } finally {
+      setGuardandoConfigAnticipo(false);
+    }
+  };
+
   const handleAprobarAnticipo = async (reservaId: string, nombreClienta: string) => {
     if (!window.confirm(`¿Aprobar el anticipo de "${nombreClienta}"? Se confirmará la cita y se enviará la notificación oficial por WhatsApp.`)) return;
     setProcesandoAccionAnticipo(reservaId);
     try {
       const res = await fetch(`/api/reservas/${reservaId}/aprobar-anticipo`, {
         method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
+        headers: obtenerHeadersStaff({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({ notas_admin: 'Aprobado manualmente desde el Visor de Control' }),
       });
       if (res.ok) {
@@ -834,7 +941,7 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
     try {
       const res = await fetch(`/api/reservas/${reservaId}/rechazar-anticipo`, {
         method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
+        headers: obtenerHeadersStaff({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({ motivo: motivo.trim() || 'Comprobante no válido o tiempo límite expirado' }),
       });
       if (res.ok) {
@@ -878,7 +985,7 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
     try {
       const res = await fetch('/api/bot/exclusiones', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: obtenerHeadersStaff({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({
           telefono: telLimpio,
           nombre: nuevoNombreExclusion.trim() || undefined,
@@ -912,6 +1019,7 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
     try {
       const res = await fetch(`/api/bot/exclusiones/${exclusionAReactivar.telefono}`, {
         method: 'DELETE',
+        headers: obtenerHeadersStaff(),
       });
       if (res.ok) {
         setExclusionesBot((prev) => prev.filter((item) => item.telefono !== exclusionAReactivar.telefono));
@@ -949,12 +1057,17 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
     return durPrincipal + durExtras;
   }, [servicioSeleccionadoForm, serviciosExtrasForm]);
 
-  // Precio total combinado (principal + extras)
+  // Precio total combinado (principal + extras) según fecha de la cita (tarifa vigente desde 1 de dic)
   const precioTotalAdmin = useMemo(() => {
-    const prePrincipal = servicioSeleccionadoForm?.precio || 16000;
-    const preExtras = serviciosExtrasForm.reduce((acc, s) => acc + (s.precio || 0), 0);
+    const prePrincipal = servicioSeleccionadoForm
+      ? obtenerPrecioServicioParaFecha(servicioSeleccionadoForm, agendarFecha)
+      : 16000;
+    const preExtras = serviciosExtrasForm.reduce(
+      (acc, s) => acc + obtenerPrecioServicioParaFecha(s, agendarFecha),
+      0
+    );
     return prePrincipal + preExtras;
-  }, [servicioSeleccionadoForm, serviciosExtrasForm]);
+  }, [servicioSeleccionadoForm, serviciosExtrasForm, agendarFecha]);
 
   // Nombre de servicios combinados (ej. "Manos + Pies")
   const nombreServiciosAdmin = useMemo(() => {
@@ -963,36 +1076,74 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
     return [servicioSeleccionadoForm.nombre, ...serviciosExtrasForm.map((s) => s.nombre)].join(' + ');
   }, [servicioSeleccionadoForm, serviciosExtrasForm]);
 
-  // Horas base de opciones de bloqueo calculadas dinámicamente según horario configurado en el spa
+  // Horas base de opciones de bloqueo calculadas dinámicamente según horario configurado en el spa (1 hora por bloque)
   const horasOpcionesBloqueoDinamicas = useMemo(() => {
-    return calcularHorasOpcionesBloqueo(configAnticipo.horaApertura, configAnticipo.horaCierre, 30);
+    return calcularHorasOpcionesBloqueo(configAnticipo.horaApertura, configAnticipo.horaCierre, 60);
   }, [configAnticipo.horaApertura, configAnticipo.horaCierre]);
 
   // Horas para el timeline visual calculadas dinámicamente según horario de apertura y cierre
+  // Si hay citas activas de Admin/Especialistas antes de la apertura o después del cierre, se extiende automáticamente el timeline
   const horasTimeline = useMemo(() => {
-    return calcularHorasTimeline(configAnticipo.horaApertura, configAnticipo.horaCierre);
-  }, [configAnticipo.horaApertura, configAnticipo.horaCierre]);
+    const baseHoras = calcularHorasTimeline(configAnticipo.horaApertura, configAnticipo.horaCierre);
+    const minBase = baseHoras[0] ?? 8;
+    const maxBase = baseHoras[baseHoras.length - 1] ?? 19;
+    let minHoraInicio = minBase;
+    let maxHoraFin = maxBase;
 
-  // Horas libres para el modal de Agendar Cita con cálculo dinámico por duración y fin de citas previas
-  const horasDisponiblesAgendarAdmin = useMemo(() => {
-    if (!agendarFecha || !agendarManicuristaId) return [];
+    for (const r of reservas) {
+      if (r.estado === 'cancelada') continue;
+      if (r.fecha_inicio) {
+        const hhmmIni = obtenerHoraMinutosBogota(r.fecha_inicio);
+        const [hIni] = hhmmIni.split(':').map(Number);
+        if (!isNaN(hIni) && hIni < minHoraInicio) {
+          minHoraInicio = Math.max(0, hIni);
+        }
+      }
+      if (r.fecha_fin) {
+        const hhmmFin = obtenerHoraMinutosBogota(r.fecha_fin);
+        const [hFin, mFin] = hhmmFin.split(':').map(Number);
+        if (!isNaN(hFin)) {
+          const horaTecho = mFin > 0 ? hFin + 1 : hFin;
+          if (horaTecho > maxHoraFin) {
+            maxHoraFin = Math.min(23, horaTecho);
+          }
+        }
+      }
+    }
 
-    const aperturaStr = configAnticipo.horaApertura || '08:00';
-    const cierreStr = configAnticipo.horaCierre || '19:00';
+    if (minHoraInicio < minBase || maxHoraFin > maxBase) {
+      const extendidas: number[] = [];
+      for (let h = minHoraInicio; h <= maxHoraFin; h++) {
+        extendidas.push(h);
+      }
+      return extendidas;
+    }
+    return baseHoras;
+  }, [configAnticipo.horaApertura, configAnticipo.horaCierre, reservas]);
+
+  // Hora inicial y final real del eje lateral renderizado (garantiza que bloques, línea actual y arrastre coincidan 1:1 con la columna lateral)
+  const horaBaseTimeline = useMemo(
+    () => horasTimeline[0] ?? (parseInt((configAnticipo.horaApertura || '08:00').split(':')[0], 10) || 8),
+    [horasTimeline, configAnticipo.horaApertura]
+  );
+  const horaMaxTimeline = useMemo(
+    () => horasTimeline[horasTimeline.length - 1] ?? (parseInt((configAnticipo.horaCierre || '19:00').split(':')[0], 10) || 19),
+    [horasTimeline, configAnticipo.horaCierre]
+  );
+
+  // Horas libres y con traslape parcial permitido para el modal de Agendar Cita
+  // (Exclusivo para Admin y Especialistas; las clientas nunca pueden solapar citas)
+  const { horasDisponiblesAgendarAdmin, horasConTraslapeAdmin } = useMemo(() => {
+    const vacio = { horasDisponiblesAgendarAdmin: [] as string[], horasConTraslapeAdmin: new Set<string>() };
+    if (!agendarFecha || !agendarManicuristaId) return vacio;
+
     const duracionMinutos = duracionTotalAdmin;
-    const horaCierreMs = new Date(`${agendarFecha}T${cierreStr}:00-05:00`).getTime();
-    const horaAperturaMs = new Date(`${agendarFecha}T${aperturaStr}:00-05:00`).getTime();
     const ahoraMs = Date.now();
     const esHoy = agendarFecha === hoyStr;
 
-    // Generar franjas base cada 30 minutos desde la hora de apertura hasta la de cierre
-    const [aperH, aperM] = aperturaStr.split(':').map(Number);
-    const [cierH, cierM] = cierreStr.split(':').map(Number);
-    const startMin = (isNaN(aperH) ? 8 : aperH) * 60 + (isNaN(aperM) ? 0 : aperM);
-    const endMin = (isNaN(cierH) ? 19 : cierH) * 60 + (isNaN(cierM) ? 0 : cierM);
-
+    // Generar franjas base cada 30 minutos durante todo el día (00:00 a 23:30)
     const horasBaseAdmin: string[] = [];
-    for (let m = startMin; m < endMin; m += 30) {
+    for (let m = 0; m < 24 * 60; m += 30) {
       const hh = String(Math.floor(m / 60)).padStart(2, '0');
       const mm = String(m % 60).padStart(2, '0');
       horasBaseAdmin.push(`${hh}:${mm}`);
@@ -1011,14 +1162,21 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
       return fCita === agendarFecha;
     });
 
-    // Añadir puntos de inicio candidatos donde terminan citas previas de esa manicurista
+    // Añadir puntos de inicio candidatos donde terminan citas previas (y 30 min antes del fin para traslape parcial)
     for (const r of reservasMani) {
       if (r.fecha_fin) {
         try {
           const hhmmFin = obtenerHoraMinutosBogota(r.fecha_fin);
-          const finMs = new Date(`${agendarFecha}T${hhmmFin}:00-05:00`).getTime();
-          if (finMs >= horaAperturaMs && finMs < horaCierreMs) {
+          if (/^\d{2}:\d{2}$/.test(hhmmFin)) {
             candidatosSet.add(hhmmFin);
+          }
+          const finMenos30 = new Date(new Date(r.fecha_fin).getTime() - 30 * 60 * 1000);
+          const fechaFinMenos30 = finMenos30.toLocaleDateString('en-CA', { timeZone: 'America/Bogota' });
+          if (fechaFinMenos30 === agendarFecha) {
+            const hhmmTraslape = obtenerHoraMinutosBogota(finMenos30.toISOString());
+            if (/^\d{2}:\d{2}$/.test(hhmmTraslape)) {
+              candidatosSet.add(hhmmTraslape);
+            }
           }
         } catch {
           // Ignorar
@@ -1028,6 +1186,7 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
 
     const candidatosOrdenados = Array.from(candidatosSet).sort();
     const libres: string[] = [];
+    const conTraslape = new Set<string>();
 
     for (const h of candidatosOrdenados) {
       const slotStartMs = new Date(`${agendarFecha}T${h}:00-05:00`).getTime();
@@ -1043,38 +1202,93 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
         continue;
       }
 
-      // 2. Si sobrepasa la hora de cierre del spa, no se puede agendar
-      if (slotEndMs > horaCierreMs) {
-        continue;
-      }
-
-      // 3. Validar si solapa con alguna reserva activa o bloqueada existente de esta manicurista
-      const colisiona = reservasMani.some((r) => {
+      // 2. Evaluar colisiones y traslape parcial permitido (solo admin / especialistas)
+      const solapadas = reservasMani.filter((r) => {
         const rStart = new Date(r.fecha_inicio).getTime();
         const rEnd = new Date(r.fecha_fin).getTime();
         return rStart < slotEndMs && rEnd > slotStartMs;
       });
 
-      if (!colisiona) {
+      if (solapadas.length === 0) {
         libres.push(h);
+        continue;
+      }
+
+      // Solo se permite traslapar parcialmente con 1 cita activa (nunca bloqueos ni traslape múltiple)
+      if (solapadas.length > 1 || solapadas.some((r) => r.estado === 'bloqueada')) {
+        continue;
+      }
+
+      const otra = solapadas[0];
+      const oStart = new Date(otra.fecha_inicio).getTime();
+      const oEnd = new Date(otra.fecha_fin).getTime();
+
+      // Prohibir traslape completo o igual inicio/fin
+      if (
+        slotStartMs === oStart ||
+        slotEndMs === oEnd ||
+        (slotStartMs >= oStart && slotEndMs <= oEnd) ||
+        (oStart >= slotStartMs && oEnd <= slotEndMs)
+      ) {
+        continue;
+      }
+
+      const overlapMs = Math.min(slotEndMs, oEnd) - Math.max(slotStartMs, oStart);
+      const restanteNuevaMs = slotEndMs - slotStartMs - overlapMs;
+      const restanteOtraMs = oEnd - oStart - overlapMs;
+      if (restanteNuevaMs < MIN_NO_TRASLAPE_MS || restanteOtraMs < MIN_NO_TRASLAPE_MS) {
+        continue;
+      }
+
+      // Verificar que exista sub-intervalo de BD libre sin afectar otras citas
+      const persistenciaOk = calcularPersistenciaTraslapeFallback({
+        idReserva: '__nueva_preview__',
+        canchaId: agendarManicuristaId,
+        dInicio: new Date(slotStartMs),
+        dFin: new Date(slotEndMs),
+        todasReservas: reservasMani,
+      });
+
+      if (persistenciaOk) {
+        libres.push(h);
+        conTraslape.add(h);
       }
     }
 
-    return libres;
-  }, [reservas, agendarFecha, agendarManicuristaId, duracionTotalAdmin, hoyStr, configAnticipo.horaApertura, configAnticipo.horaCierre]);
+    return { horasDisponiblesAgendarAdmin: libres, horasConTraslapeAdmin: conTraslape };
+  }, [reservas, agendarFecha, agendarManicuristaId, duracionTotalAdmin, hoyStr]);
 
   // Si cambia la manicurista, el servicio o la fecha en el modal de agendar, ajustar a una hora disponible
   useEffect(() => {
     if (modalAgendarAbierto) {
       if (horasDisponiblesAgendarAdmin.length > 0) {
         if (!horasDisponiblesAgendarAdmin.includes(agendarHora)) {
-          setAgendarHora(horasDisponiblesAgendarAdmin[0]);
+          const parseMin = (hStr: string) => {
+            const [hh, mm] = hStr.split(':').map(Number);
+            return (isNaN(hh) ? 0 : hh) * 60 + (isNaN(mm) ? 0 : mm);
+          };
+          const sinTraslape = horasDisponiblesAgendarAdmin.filter((h) => !horasConTraslapeAdmin.has(h));
+          const poolPreferido = sinTraslape.length > 0 ? sinTraslape : horasDisponiblesAgendarAdmin;
+          const referenciaHora =
+            agendarHora && agendarHora.includes(':')
+              ? agendarHora
+              : (configAnticipo.horaApertura || '09:00');
+          const targetMin = parseMin(referenciaHora);
+          const posterior = poolPreferido.find((h) => parseMin(h) >= targetMin);
+          if (posterior) {
+            setAgendarHora(posterior);
+          } else {
+            const masCercana = [...poolPreferido].sort(
+              (a, b) => Math.abs(parseMin(a) - targetMin) - Math.abs(parseMin(b) - targetMin)
+            )[0];
+            setAgendarHora(masCercana);
+          }
         }
       } else {
         setAgendarHora('');
       }
     }
-  }, [modalAgendarAbierto, agendarFecha, agendarManicuristaId, duracionTotalAdmin, horasDisponiblesAgendarAdmin]);
+  }, [modalAgendarAbierto, agendarFecha, agendarManicuristaId, duracionTotalAdmin, horasDisponiblesAgendarAdmin, horasConTraslapeAdmin, configAnticipo.horaApertura]);
 
   // Horas ya ocupadas o bloqueadas para el modal de Bloquear Horario
   const horasYaOcupadasBloqueo = useMemo(() => {
@@ -1137,21 +1351,20 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
         const d = await res.json();
         const idReal = d.complejo?.id || complejoId || '';
         setIdComplejoDetectado(idReal);
-        const listaEquipo = d.equipo || d.canchas;
-        if (listaEquipo && listaEquipo.length > 0) {
-          const normalizadas = listaEquipo.map((c: any) => {
-            let nombre = c.nombre;
-            const nLower = nombre.trim().toLowerCase();
-            if (nLower === '1' || nLower === 'manicurista 1') nombre = 'Especialista 1';
-            else if (nLower === '2' || nLower === 'manicurista 2') nombre = 'Especialista 2';
-            else if (nLower === '3' || nLower === 'manicurista 3') nombre = 'Especialista 3';
-            else if (nLower === '4' || nLower === 'manicurista 4') nombre = 'Especialista 4';
-            const foto = c.foto || FOTOS_EQUIPO_ADMIN[nombre.toLowerCase()] || FOTOS_EQUIPO_ADMIN[c.nombre.toLowerCase()] || null;
-            return { ...c, nombre, foto };
-          });
+        if (d.equipo) {
+          const normalizadas = d.equipo.map((c: any, idx: number) => {
+              let nombre = (c.nombre || '').trim();
+              const nLower = nombre.toLowerCase();
+              if (nLower.includes('manicurista 1') || nLower === '1') nombre = 'Especialista 1';
+              else if (nLower.includes('manicurista 2') || nLower === '2') nombre = 'Especialista 2';
+              else if (nLower.includes('manicurista 3') || nLower === '3') nombre = 'Especialista 3';
+              else if (nLower.includes('manicurista 4') || nLower === '4') nombre = 'Especialista 4';
+              else if (!nombre) nombre = `Especialista ${idx + 1}`;
+              return { ...c, nombre, foto: c.foto || null };
+            });
           setCanchas(normalizadas);
         }
-        if (d.servicios && d.servicios.length > 0) setServicios(d.servicios);
+        if (d.servicios) setServicios(d.servicios);
         if (d.config) {
           const montoFijo = Number(d.config.montoAnticipoFijo ?? d.config.porcentajeAnticipo) || 20000;
           setConfigAnticipo({
@@ -1160,102 +1373,101 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
             porcentajeAnticipo: montoFijo,
             nequiNumero: d.config.nequiNumero || '',
             bancolombiaNumero: d.config.bancolombiaNumero || '',
-            titularCuenta: d.config.titularCuenta || 'Ópalo Nails Spa',
+            llaveNumero: d.config.llaveNumero || '',
+            titularCuenta: d.config.titularCuenta || '',
             horaApertura: d.config.horaApertura || '08:00',
             horaCierre: d.config.horaCierre || '19:00',
           });
         }
         cargarReservas(idReal);
-        return;
       }
     } catch (e) {
-      console.warn('API /api/spa/info no disponible, usando Supabase directo:', e);
-    }
-
-    // Fallback directo a Supabase
-    try {
-      const { data: comp } = await supabase.from('complejos').select('*').limit(1).maybeSingle();
-      if (comp) {
-        setIdComplejoDetectado(comp.id);
-        const montoFijo = Number(comp.monto_anticipo_fijo ?? comp.porcentaje_anticipo_minimo) || 20000;
-        setConfigAnticipo({
-          exigeAnticipo: Boolean(Number(comp.porcentaje_anticipo_minimo || 0) > 0),
-          montoAnticipoFijo: montoFijo,
-          porcentajeAnticipo: montoFijo,
-          nequiNumero: comp.nequi_numero || '',
-          bancolombiaNumero: comp.daviplata_numero || '',
-          titularCuenta: comp.titular_cuenta || 'Ópalo Nails Spa',
-          horaApertura: comp.hora_apertura ? comp.hora_apertura.slice(0, 5) : '08:00',
-          horaCierre: comp.hora_cierre ? comp.hora_cierre.slice(0, 5) : '19:00',
-        });
-      }
-
-      const { data: canchasDb } = await supabase
-        .from('canchas')
-        .select('*')
-        .order('nombre');
-
-      if (canchasDb && canchasDb.length > 0) {
-        const normalizadas = canchasDb.map((c: any) => {
-          let nombre = c.nombre;
-          const nLower = nombre.trim().toLowerCase();
-          if (nLower === '1' || nLower === 'manicurista 1') nombre = 'Especialista 1';
-          else if (nLower === '2' || nLower === 'manicurista 2') nombre = 'Especialista 2';
-          else if (nLower === '3' || nLower === 'manicurista 3') nombre = 'Especialista 3';
-          else if (nLower === '4' || nLower === 'manicurista 4') nombre = 'Especialista 4';
-          const foto = c.foto || FOTOS_EQUIPO_ADMIN[nombre.toLowerCase()] || null;
-          return { ...c, nombre, foto };
-        });
-        setCanchas(normalizadas);
-      }
-
-      const { data: serviciosDb } = await supabase
-        .from('servicios')
-        .select('*')
-        .order('orden');
-      if (serviciosDb && serviciosDb.length > 0) {
-        setServicios(serviciosDb);
-      }
-
-      cargarReservas(comp?.id);
-    } catch (sbErr) {
-      console.error('Error en fallback Supabase para info del spa:', sbErr);
+      console.error('Error cargando info spa:', e);
     }
   };
 
-  // 2. Cargar Reservas del Spa
-  const cargarReservas = async (overrideId?: string | unknown, silencioso = false) => {
+  // Ventana dinámica por mes activo (±7 días de margen para vistas semanales que cruzan cambio de mes)
+  const mesClaveActivo = useMemo(() => {
+    const extraerMes = (valor?: string) => {
+      if (valor && /^\d{4}-\d{2}/.test(valor)) return valor.slice(0, 7);
+      return hoyStr.slice(0, 7);
+    };
+    if (modalAgendarAbierto && agendarFecha) return extraerMes(agendarFecha);
+    if (modalBloquearAbierto && bloquearFecha) return extraerMes(bloquearFecha);
+    if (esAdmin && tabAdmin === 'metricas' && modoMetricas === 'mes') return extraerMes(mesSeleccionado);
+    return extraerMes(fechaSeleccionada);
+  }, [
+    modalAgendarAbierto,
+    agendarFecha,
+    modalBloquearAbierto,
+    bloquearFecha,
+    esAdmin,
+    tabAdmin,
+    modoMetricas,
+    mesSeleccionado,
+    fechaSeleccionada,
+    hoyStr,
+  ]);
+
+  const calcularVentanaMesIso = (mesYm: string): { desde: string; hasta: string } => {
+    const [anioStr, mesStr] = mesYm.split('-');
+    const anio = Number(anioStr) || new Date().getFullYear();
+    const mes = Number(mesStr) || new Date().getMonth() + 1;
+    // Hora Colombia (UTC-5): inicio 00:00:00-05:00 = 05:00:00Z; fin 23:59:59-05:00 = +1 día 04:59:59Z
+    const desde = new Date(Date.UTC(anio, mes - 1, 1 - 7, 5, 0, 0)).toISOString();
+    const hasta = new Date(Date.UTC(anio, mes, 7 + 1, 4, 59, 59)).toISOString();
+    return { desde, hasta };
+  };
+
+  const mesClaveActivoRef = useRef<string>(mesClaveActivo);
+  mesClaveActivoRef.current = mesClaveActivo;
+  const realtimeConectadoRef = useRef<boolean>(realtimeConectado);
+  realtimeConectadoRef.current = realtimeConectado;
+  const ultimoFetchReservasRef = useRef<number>(0);
+  const seqFetchReservasRef = useRef<number>(0);
+
+  // 2. Cargar Reservas del Spa (solo ventana del mes activo con ±7 días y sesión autenticada del equipo)
+  const cargarReservas = async (
+    overrideId?: string | unknown,
+    silencioso = false,
+    overrideMes?: string
+  ) => {
+    const authHeaders = obtenerHeadersStaff();
+    if (!authHeaders['X-Spa-Auth']) {
+      if (!silencioso) setCargando(false);
+      return;
+    }
+    const reqSeq = ++seqFetchReservasRef.current;
     if (!silencioso) setCargando(true);
     try {
       const spaId =
         typeof overrideId === 'string' && overrideId
           ? overrideId
           : idComplejoDetectado || complejoId || '';
-      const url = spaId ? `/api/reservas?complejo_id=${spaId}` : '/api/reservas';
-      const res = await fetch(url);
-      if (res.ok) {
+      const mesObjetivo = overrideMes || mesClaveActivoRef.current;
+      const { desde, hasta } = calcularVentanaMesIso(mesObjetivo);
+      const params = new URLSearchParams({
+        complejo_id: spaId,
+        desde,
+        hasta,
+      });
+      const res = await fetch(`/api/reservas?${params.toString()}`, {
+        headers: authHeaders,
+      });
+      if (res.ok && reqSeq === seqFetchReservasRef.current) {
         const data = await res.json();
-        setReservas(data || []);
-        return;
+        const dataOrdenada = Array.isArray(data)
+          ? data
+              .map(hidratarHorarioRealReserva)
+              .sort((a: Reserva, b: Reserva) => new Date(a.fecha_inicio).getTime() - new Date(b.fecha_inicio).getTime())
+          : [];
+        setReservas(dataOrdenada);
+        ultimoFetchReservasRef.current = Date.now();
       }
     } catch (e) {
-      console.warn('API /api/reservas no disponible o cargando, usando Supabase directo:', e);
-    }
-
-    // Fallback Supabase directo
-    try {
-      const { data, error } = await supabase
-        .from('reservas')
-        .select('*, canchas(id, nombre, deporte), clientes(nombre, telefono_wa), pagos_anticipos(*)')
-        .order('fecha_inicio', { ascending: true });
-
-      if (!error && data) {
-        setReservas(data as Reserva[]);
-      }
-    } catch (sbErr) {
-      console.error('Error cargando reservas desde Supabase:', sbErr);
+      console.error('Error cargando reservas:', e);
     } finally {
-      if (!silencioso) setCargando(false);
+      if (!silencioso && reqSeq === seqFetchReservasRef.current) setCargando(false);
     }
   };
 
@@ -1264,6 +1476,12 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
     cargarReservas();
     cargarConfigAnticipo();
   }, [complejoId]);
+
+  useEffect(() => {
+    if (perfilActual?.id) {
+      cargarReservas(undefined, false, mesClaveActivo);
+    }
+  }, [perfilActual?.id, mesClaveActivo]);
 
   // Suscripción Realtime a cambios en reservas (Broadcast + Postgres + Polling inteligente)
   useEffect(() => {
@@ -1310,10 +1528,14 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
         }
       });
 
-    // Polling inteligente de respaldo cada 5 segundos (silencioso, sin parpadeos ni spinners)
+    // Polling inteligente de respaldo: pausa en segundo plano, 45s si Realtime está activo o 15s si se desconecta
     const pollTimer = setInterval(() => {
-      cargarReservas(undefined, true);
-    }, 5000);
+      if (document.visibilityState !== 'visible') return;
+      const intervaloMs = realtimeConectadoRef.current ? 45000 : 15000;
+      if (Date.now() - ultimoFetchReservasRef.current >= intervaloMs) {
+        cargarReservas(undefined, true);
+      }
+    }, 15000);
 
     // Actualización automática instantánea al cambiar o enfocar la pestaña
     const onVisibilityChange = () => {
@@ -1336,19 +1558,11 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
   // Sincronizar perfiles con IDs de las canchas en la BD
   const perfilesConIds: StaffProfile[] = useMemo(() => {
     return PERFILES_SPA_CONFIG.map((p) => {
-      // Para Administradora general, no necesita canchaId única (supervisa todas)
-      if (p.rol === 'admin') {
-        return { ...p, canchaId: undefined };
-      }
       const canchaEncontrada = canchas.find((c) => {
         const cLower = c.nombre.toLowerCase();
-        const pMatch = p.canchaNombreMatch ? p.canchaNombreMatch.toLowerCase() : '';
+        const pMatch = p.canchaNombreMatch.toLowerCase();
         return (
-          (pMatch && cLower.includes(pMatch)) ||
-          (p.id.includes('m1') && (cLower.includes('1') || cLower.includes('uno'))) ||
-          (p.id.includes('m2') && (cLower.includes('2') || cLower.includes('dos'))) ||
-          (p.id.includes('m3') && (cLower.includes('3') || cLower.includes('tres'))) ||
-          (p.id.includes('m4') && (cLower.includes('4') || cLower.includes('cuatro')))
+          (pMatch && cLower.includes(pMatch)) || (p.id === 'staff-m1' && cLower.includes('1')) || (p.id === 'staff-m2' && cLower.includes('2')) || (p.id === 'staff-m3' && cLower.includes('3')) || (p.id === 'staff-m4' && cLower.includes('4'))
         );
       });
       return {
@@ -1364,10 +1578,8 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
       const match = perfilesConIds.find(
         (p) =>
           p.id === perfilActual.id ||
-          (perfilActual.rol === 'admin' && p.rol === 'admin') ||
-          (perfilActual.id === 'admin-m1' && p.id === 'admin') ||
-          (perfilActual.id === 'admin-m2' && p.id === 'staff-m2') ||
-          (p.canchaNombreMatch && perfilActual.canchaNombreMatch && p.canchaNombreMatch.toLowerCase() === perfilActual.canchaNombreMatch.toLowerCase()) ||
+          (perfilActual.id === 'staff-m2' && p.id === 'admin-m2') ||
+          p.canchaNombreMatch.toLowerCase() === perfilActual.canchaNombreMatch?.toLowerCase() ||
           p.nombre.toLowerCase().includes(perfilActual.nombre.toLowerCase().split(' ')[0])
       );
       if (match) {
@@ -1379,15 +1591,25 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
         ) {
           const actualizado = { ...perfilActual, ...match };
           setPerfilActual(actualizado);
-          localStorage.setItem('opalo_staff_profile', JSON.stringify(actualizado));
+          const { pinHash: _hash, ...actualizadoSinHash } = actualizado;
+          localStorage.setItem('opalo_staff_profile', JSON.stringify(actualizadoSinHash));
         }
-      } else {
-        // Si el perfil guardado no corresponde a ninguno de los perfiles válidos, volver al selector
-        setPerfilActual(null);
-        localStorage.removeItem('opalo_staff_profile');
       }
     }
   }, [perfilesConIds]);
+
+  // Dirección de transición para animación suave (1 = hacia adelante / siguiente, -1 = hacia atrás / anterior)
+  const [direccionSlide, setDireccionSlide] = useState<number>(1);
+
+  // Formato corto para feedback flotante de cambio de día ("Lun 17 nov", "Hoy")
+  const obtenerEtiquetaCorta = (fechaIso: string) => {
+    if (fechaIso === hoyStr) return 'Hoy';
+    const [y, m, d] = fechaIso.split('-').map(Number);
+    const fechaObj = new Date(y, m - 1, d);
+    const dias = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'];
+    const meses = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
+    return `${dias[fechaObj.getDay()]} ${fechaObj.getDate()} ${meses[fechaObj.getMonth()]}`;
+  };
 
   // Navegar días hacia atrás o adelante
   const cambiarDia = (offset: number) => {
@@ -1397,7 +1619,10 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
     const nuevoY = fechaObj.getFullYear();
     const nuevoM = String(fechaObj.getMonth() + 1).padStart(2, '0');
     const nuevoD = String(fechaObj.getDate()).padStart(2, '0');
-    setFechaSeleccionada(`${nuevoY}-${nuevoM}-${nuevoD}`);
+    const nuevaIso = `${nuevoY}-${nuevoM}-${nuevoD}`;
+    setDireccionSlide(offset > 0 ? 1 : -1);
+    setFechaSeleccionada(nuevaIso);
+    return nuevaIso;
   };
 
   // Navegar semanas hacia atrás o adelante (desplaza 7 días)
@@ -1408,103 +1633,326 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
     const nuevoY = fechaObj.getFullYear();
     const nuevoM = String(fechaObj.getMonth() + 1).padStart(2, '0');
     const nuevoD = String(fechaObj.getDate()).padStart(2, '0');
-    setFechaSeleccionada(`${nuevoY}-${nuevoM}-${nuevoD}`);
+    const nuevaIso = `${nuevoY}-${nuevoM}-${nuevoD}`;
+    setDireccionSlide(offsetSemanas > 0 ? 1 : -1);
+    setFechaSeleccionada(nuevaIso);
+    return nuevaIso;
   };
 
-  // Cargar configuración completa del spa desde Supabase/Backend
-  const cargarSpaConfigFull = async () => {
-    try {
-      const res = await fetch('/api/spa/config');
-      if (!res.ok) return;
-      const json = await res.json();
-      setSpaConfigFull((prev) => ({
-        ...prev,
-        ...json,
-        permitirTraslapes: json.permitirTraslapes !== false,
-      }));
-    } catch {
-      // Silencioso en caso de cold start
+  const irAFecha = (nuevaIso: string) => {
+    if (nuevaIso === fechaSeleccionada) return;
+    setDireccionSlide(nuevaIso > fechaSeleccionada ? 1 : -1);
+    setFechaSeleccionada(nuevaIso);
+  };
+
+  // ============================================================================
+  // GESTOS TÁCTILES MÓVILES (SWIPE DÍA A DÍA Y SEMANA A SEMANA CON TOPE)
+  // ============================================================================
+  const [feedbackSwipe, setFeedbackSwipe] = useState<string | null>(null);
+  const feedbackSwipeTimerRef = useRef<any>(null);
+  const touchInicioRef = useRef<{ x: number; y: number; time: number } | null>(null);
+  const scrollSemanalRef = useRef<HTMLDivElement | null>(null);
+  const headerTrackSemanalRef = useRef<HTMLDivElement | null>(null);
+  const headerTouchDragRef = useRef<{
+    startX: number;
+    startY: number;
+    scrollLeftStart: number;
+    esHorizontal: boolean | null;
+  } | null>(null);
+
+  const sincronizarHeaderSemanalX = (scrollLeft: number) => {
+    const track = headerTrackSemanalRef.current;
+    if (track) {
+      track.style.transform = `translate3d(${-scrollLeft}px, 0px, 0px)`;
     }
+  };
+
+  const setHeaderTrackSemanalRef = (el: HTMLDivElement | null) => {
+    headerTrackSemanalRef.current = el;
+    if (el) {
+      const sl = scrollSemanalRef.current?.scrollLeft || 0;
+      el.style.transform = `translate3d(${-sl}px, 0px, 0px)`;
+    }
+  };
+  const desktopHeaderRef = useRef<HTMLElement | null>(null);
+  const mobileStickyBarRef = useRef<HTMLDivElement | null>(null);
+  const [stickyTopOffset, setStickyTopOffset] = useState<number>(49);
+  const columnasDiasSemanalRef = useRef<HTMLDivElement | null>(null);
+  const scrollDiarioRef = useRef<HTMLDivElement | null>(null);
+  const lienzoTimelineDiarioRef = useRef<HTMLDivElement | null>(null);
+  const [dragCitaSemanal, setDragCitaSemanal] = useState<DragCitaSemanalState | null>(null);
+  const dragCitaSemanalRef = useRef<DragCitaSemanalState | null>(null);
+  const holdDragTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const autoScrollFrameRef = useRef<number | null>(null);
+  const lastPointerPosRef = useRef<{ clientX: number; clientY: number } | null>(null);
+  const isMovingCitaRef = useRef<boolean>(false);
+  const suppressSwipeUntilRef = useRef<number>(0);
+  const pointerHoldInfoRef = useRef<{
+    modo: 'semanal' | 'diaria';
+    pointerId: number;
+    cita: Reserva;
+    startX: number;
+    startY: number;
+    grabOffsetY: number;
+    dayIndexOriginal: number;
+    fechaOriginalIso: string;
+    minInicioOriginal: number;
+    duracionMinutos: number;
+    alturaPx: number;
+    cardEl: HTMLElement;
+    dragging: boolean;
+  } | null>(null);
+  const touchSemanalRef = useRef<{
+    startX: number;
+    startY: number;
+    scrollLeftStart: number;
+    time: number;
+  } | null>(null);
+
+  useEffect(() => {
+    const calcularOffset = () => {
+      const mobileEl = mobileStickyBarRef.current;
+      const desktopEl = desktopHeaderRef.current;
+      if (mobileEl && mobileEl.offsetHeight > 0) {
+        setStickyTopOffset(mobileEl.offsetHeight);
+      } else if (desktopEl && typeof window !== 'undefined' && window.getComputedStyle(desktopEl).position === 'sticky') {
+        setStickyTopOffset(desktopEl.offsetHeight);
+      } else {
+        setStickyTopOffset(0);
+      }
+    };
+    calcularOffset();
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(calcularOffset) : null;
+    if (ro) {
+      if (mobileStickyBarRef.current) ro.observe(mobileStickyBarRef.current);
+      if (desktopHeaderRef.current) ro.observe(desktopHeaderRef.current);
+    }
+    window.addEventListener('resize', calcularOffset);
+    return () => {
+      if (ro) ro.disconnect();
+      window.removeEventListener('resize', calcularOffset);
+    };
+  }, [perfilActual, tabAdmin, vistaAgenda]);
+
+  const handleScrollBodySemanal = () => {
+    const bEl = scrollSemanalRef.current;
+    if (!bEl) return;
+    sincronizarHeaderSemanalX(bEl.scrollLeft);
   };
 
   useEffect(() => {
-    void cargarSpaConfigFull();
-  }, []);
+    const bEl = scrollSemanalRef.current;
+    if (!bEl) return;
+    const onNativeScroll = () => {
+      sincronizarHeaderSemanalX(bEl.scrollLeft);
+    };
+    sincronizarHeaderSemanalX(bEl.scrollLeft);
+    bEl.addEventListener('scroll', onNativeScroll, { passive: true });
+    window.addEventListener('resize', onNativeScroll, { passive: true });
+    return () => {
+      bEl.removeEventListener('scroll', onNativeScroll);
+      window.removeEventListener('resize', onNativeScroll);
+    };
+  }, [vistaAgenda, tabAdmin, fechaSeleccionada, especialistaSeleccionadaId]);
 
-  const handleGuardarSpaConfigFull = async (nueva: SpaConfigFull) => {
-    const res = await fetch('/api/spa/config', {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(nueva),
-    });
-    const json = await res.json();
-    if (!res.ok) throw new Error(json?.error || 'Error guardando configuración');
-    if (json.config) {
-      setSpaConfigFull((prev) => ({ ...prev, ...json.config }));
-    } else {
-      setSpaConfigFull(nueva);
+  const handleTouchStartHeaderSemanal = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (e.touches.length !== 1 || dragCitaSemanalRef.current || pointerHoldInfoRef.current?.dragging) return;
+    const bEl = scrollSemanalRef.current;
+    const sl = bEl?.scrollLeft || 0;
+    headerTouchDragRef.current = {
+      startX: e.touches[0].clientX,
+      startY: e.touches[0].clientY,
+      scrollLeftStart: sl,
+      esHorizontal: null,
+    };
+    touchSemanalRef.current = {
+      startX: e.touches[0].clientX,
+      startY: e.touches[0].clientY,
+      scrollLeftStart: sl,
+      time: Date.now(),
+    };
+  };
+
+  const handleTouchMoveHeaderSemanal = (e: React.TouchEvent<HTMLDivElement>) => {
+    const drag = headerTouchDragRef.current;
+    const bEl = scrollSemanalRef.current;
+    if (!drag || !bEl || e.touches.length !== 1) return;
+    const dx = e.touches[0].clientX - drag.startX;
+    const dy = e.touches[0].clientY - drag.startY;
+    if (drag.esHorizontal === null && Math.hypot(dx, dy) > 5) {
+      drag.esHorizontal = Math.abs(dx) > Math.abs(dy);
     }
-    if (typeof cargarInfoSpa === 'function') {
-      await cargarInfoSpa();
-    }
-  };
-
-  const mostrarAvisoSwipe = (texto: string) => {
-    setAvisoSwipe(texto);
-    setTimeout(() => setAvisoSwipe(null), 1600);
-  };
-
-  const handleTouchStartCalendario = (e: React.TouchEvent) => {
-    if (e.touches.length !== 1 || dragCitaId) return;
-    touchInicioRef.current = { x: e.touches[0].clientX, y: e.touches[0].clientY };
-  };
-
-  const handleTouchEndCalendario = (e: React.TouchEvent, modo: 'dia' | 'semana') => {
-    const inicio = touchInicioRef.current;
-    touchInicioRef.current = null;
-    if (!inicio || dragCitaId || e.changedTouches.length !== 1) return;
-    const dx = e.changedTouches[0].clientX - inicio.x;
-    const dy = e.changedTouches[0].clientY - inicio.y;
-    if (Math.abs(dx) < 65 || Math.abs(dx) < Math.abs(dy) * 1.4) return;
-    if (modo === 'dia') {
-      if (dx < 0) {
-        cambiarDia(1);
-        mostrarAvisoSwipe('Día siguiente →');
-      } else {
-        cambiarDia(-1);
-        mostrarAvisoSwipe('← Día anterior');
-      }
-    } else {
-      if (dx < 0) {
-        cambiarSemana(1);
-        mostrarAvisoSwipe('Semana siguiente →');
-      } else {
-        cambiarSemana(-1);
-        mostrarAvisoSwipe('← Semana anterior');
-      }
+    if (drag.esHorizontal) {
+      bEl.scrollLeft = drag.scrollLeftStart - dx;
+      sincronizarHeaderSemanalX(bEl.scrollLeft);
     }
   };
 
-  const handleMoverCitaAColumna = async (citaId: string, targetCanchaId: string) => {
-    const cita = reservas.find((r) => r.id === citaId);
-    if (!cita || cita.cancha_id === targetCanchaId) return;
-    const res = await fetch(`/api/reservas/${citaId}/mover`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        cancha_id: targetCanchaId,
-        fecha_inicio: cita.fecha_inicio,
-        fecha_fin: cita.fecha_fin,
-        permitir_traslape: spaConfigFull.permitirTraslapes,
-      }),
-    });
-    const json = await res.json();
-    if (!res.ok) {
-      window.alert(json?.error || 'No se pudo mover la cita.');
+  const handleTouchEndHeaderSemanal = (e: React.TouchEvent<HTMLDivElement>) => {
+    headerTouchDragRef.current = null;
+    const bEl = scrollSemanalRef.current;
+    if (!bEl) {
+      touchSemanalRef.current = null;
       return;
     }
-    await cargarReservas();
-    mostrarAvisoSwipe('Cita movida correctamente ✓');
+    ejecutarCambioSemanaEnTope(bEl, e.changedTouches[0]);
+  };
+
+  const handleWheelHeaderSemanal = (e: React.WheelEvent<HTMLDivElement>) => {
+    const bEl = scrollSemanalRef.current;
+    if (!bEl || Math.abs(e.deltaX) <= Math.abs(e.deltaY)) return;
+    bEl.scrollLeft += e.deltaX;
+    sincronizarHeaderSemanalX(bEl.scrollLeft);
+  };
+
+  const mostrarFeedbackSwipe = (texto: string) => {
+    if (feedbackSwipeTimerRef.current) clearTimeout(feedbackSwipeTimerRef.current);
+    setFeedbackSwipe(texto);
+    feedbackSwipeTimerRef.current = setTimeout(() => {
+      setFeedbackSwipe(null);
+    }, 1100);
+  };
+
+  // 1. Gesto en Vista de Día: Deslizar izquierda -> siguiente día; derecha -> día anterior
+  const handleTouchStartDia = (e: React.TouchEvent) => {
+    if (e.touches.length !== 1 || dragCitaSemanalRef.current || pointerHoldInfoRef.current?.dragging) return;
+    touchInicioRef.current = {
+      x: e.touches[0].clientX,
+      y: e.touches[0].clientY,
+      time: Date.now(),
+    };
+  };
+
+  const handleTouchEndDia = (e: React.TouchEvent) => {
+    if (
+      !touchInicioRef.current ||
+      dragCitaSemanalRef.current ||
+      pointerHoldInfoRef.current?.dragging ||
+      Date.now() < suppressSwipeUntilRef.current
+    ) {
+      touchInicioRef.current = null;
+      return;
+    }
+    const touchEnd = e.changedTouches[0];
+    const deltaX = touchEnd.clientX - touchInicioRef.current.x;
+    const deltaY = touchEnd.clientY - touchInicioRef.current.y;
+    const duracionMs = Date.now() - touchInicioRef.current.time;
+    touchInicioRef.current = null;
+
+    // Verificar intención horizontal limpia: recorrido >= 50px y al menos 1.4x más horizontal que vertical
+    if (duracionMs < 800 && Math.abs(deltaX) >= 50 && Math.abs(deltaX) > Math.abs(deltaY) * 1.4) {
+      if (deltaX < 0) {
+        // Desliza hacia la izquierda -> Siguiente día
+        const nueva = cambiarDia(1);
+        mostrarFeedbackSwipe(`👉 Pasando a ${obtenerEtiquetaCorta(nueva)}`);
+      } else {
+        // Desliza hacia la derecha -> Día anterior
+        const nueva = cambiarDia(-1);
+        mostrarFeedbackSwipe(`👈 Pasando a ${obtenerEtiquetaCorta(nueva)}`);
+      }
+    }
+  };
+
+  // 2. Gesto en Cabecera Semanal: Deslizar izquierda -> siguiente semana; derecha -> semana anterior
+  const handleTouchStartCabeceraSemanal = (e: React.TouchEvent) => {
+    if (e.touches.length !== 1) return;
+    touchInicioRef.current = {
+      x: e.touches[0].clientX,
+      y: e.touches[0].clientY,
+      time: Date.now(),
+    };
+  };
+
+  const handleTouchEndCabeceraSemanal = (e: React.TouchEvent) => {
+    if (!touchInicioRef.current) return;
+    const touchEnd = e.changedTouches[0];
+    const deltaX = touchEnd.clientX - touchInicioRef.current.x;
+    const deltaY = touchEnd.clientY - touchInicioRef.current.y;
+    const duracionMs = Date.now() - touchInicioRef.current.time;
+    touchInicioRef.current = null;
+
+    if (duracionMs < 800 && Math.abs(deltaX) >= 50 && Math.abs(deltaX) > Math.abs(deltaY) * 1.4) {
+      if (deltaX < 0) {
+        cambiarSemana(1);
+        mostrarFeedbackSwipe('👉 Semana siguiente');
+      } else {
+        cambiarSemana(-1);
+        mostrarFeedbackSwipe('👈 Semana anterior');
+      }
+    }
+  };
+
+  // 3. Gesto en Grilla Semanal: Permite deslizar los días sin interferir.
+  // Solo si está en el tope derecho y desliza hacia la izquierda -> semana siguiente.
+  // Solo si está en el tope izquierdo y desliza hacia la derecha -> semana anterior.
+  const handleTouchStartSemanalBody = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (e.touches.length !== 1 || dragCitaSemanalRef.current || pointerHoldInfoRef.current?.dragging) return;
+    const container = e.currentTarget;
+    touchSemanalRef.current = {
+      startX: e.touches[0].clientX,
+      startY: e.touches[0].clientY,
+      scrollLeftStart: container.scrollLeft,
+      time: Date.now(),
+    };
+  };
+
+  const ejecutarCambioSemanaEnTope = (container: HTMLDivElement, touchEnd: React.Touch) => {
+    if (
+      !touchSemanalRef.current ||
+      dragCitaSemanalRef.current ||
+      pointerHoldInfoRef.current?.dragging ||
+      Date.now() < suppressSwipeUntilRef.current
+    ) {
+      touchSemanalRef.current = null;
+      return;
+    }
+    const deltaX = touchEnd.clientX - touchSemanalRef.current.startX;
+    const deltaY = touchEnd.clientY - touchSemanalRef.current.startY;
+    const duracionMs = Date.now() - touchSemanalRef.current.time;
+    const scrollLeftStart = touchSemanalRef.current.scrollLeftStart;
+    const maxScrollLeft = Math.max(0, container.scrollWidth - container.clientWidth);
+    touchSemanalRef.current = null;
+
+    if (duracionMs < 800 && Math.abs(deltaX) >= 50 && Math.abs(deltaX) > Math.abs(deltaY) * 1.4) {
+      if (maxScrollLeft <= 10) {
+        if (deltaX < 0) {
+          cambiarSemana(1);
+          mostrarFeedbackSwipe('👉 Semana siguiente');
+        } else {
+          cambiarSemana(-1);
+          mostrarFeedbackSwipe('👈 Semana anterior');
+        }
+        return;
+      }
+
+      const estabaEnTopeDerecho = scrollLeftStart >= maxScrollLeft - 20;
+      const estaEnTopeDerecho = container.scrollLeft >= maxScrollLeft - 20;
+      if (deltaX < 0 && (estabaEnTopeDerecho || estaEnTopeDerecho)) {
+        cambiarSemana(1);
+        mostrarFeedbackSwipe('👉 Semana siguiente');
+        setTimeout(() => {
+          if (scrollSemanalRef.current) scrollSemanalRef.current.scrollLeft = 0;
+          sincronizarHeaderSemanalX(0);
+        }, 60);
+        return;
+      }
+
+      const estabaEnTopeIzquierdo = scrollLeftStart <= 20;
+      const estaEnTopeIzquierdo = container.scrollLeft <= 20;
+      if (deltaX > 0 && (estabaEnTopeIzquierdo || estaEnTopeIzquierdo)) {
+        cambiarSemana(-1);
+        mostrarFeedbackSwipe('👈 Semana anterior');
+        setTimeout(() => {
+          if (scrollSemanalRef.current) scrollSemanalRef.current.scrollLeft = 0;
+          sincronizarHeaderSemanalX(0);
+        }, 60);
+        return;
+      }
+    }
+  };
+
+  const handleTouchEndSemanalBody = (e: React.TouchEvent<HTMLDivElement>) => {
+    ejecutarCambioSemanaEnTope(e.currentTarget, e.changedTouches[0]);
   };
 
   // Cálculo de los 7 días de la semana activa (Lunes a Domingo)
@@ -1544,6 +1992,903 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
     }
     return dias;
   }, [fechaSeleccionada, hoyStr]);
+
+  // ============================================================================
+  // DRAG & DROP (HOLD-TO-MOVE) CON SOPORTE DE TRASLAPE PARCIAL EN VISTAS SEMANAL Y DIARIA
+  // Diferencia click corto (abre DetalleCitaPopover) vs mantener presionado (arrastre suave)
+  // ============================================================================
+  const validarDestinoCitaSemanal = (
+    cita: Reserva,
+    targetFechaIso: string,
+    targetMinInicio: number,
+    duracionMinutos: number
+  ): { esValido: boolean; motivoInvalido: string | null; esTraslapeParcial?: boolean } => {
+    const horaAperturaNum = horaBaseTimeline;
+    const horaInicioStr = formatearMinutosAHHMM(horaAperturaNum, targetMinInicio);
+    const slotStartMs = new Date(`${targetFechaIso}T${horaInicioStr}:00-05:00`).getTime();
+    const slotEndMs = slotStartMs + duracionMinutos * 60 * 1000;
+
+    // 1. Domingo cerrado (excepto diciembre)
+    const esDiciembre = /^\d{4}-12-/.test(targetFechaIso);
+    const esDomingo = new Date(`${targetFechaIso}T12:00:00-05:00`).getDay() === 0;
+    if (esDomingo && !esDiciembre) {
+      return { esValido: false, motivoInvalido: 'Domingo cerrado' };
+    }
+
+    // 2. Fecha u hora ya pasada
+    if (targetFechaIso < hoyStr || slotStartMs <= Date.now()) {
+      return { esValido: false, motivoInvalido: 'Horario ya pasado' };
+    }
+
+    // 4. Evaluar traslape parcial con citas activas de la misma especialista
+    const colisiones = reservas.filter((r) => {
+      if (r.id === cita.id || r.estado === 'cancelada' || r.cancha_id !== cita.cancha_id) return false;
+      if (!r.fecha_inicio) return false;
+      const rStart = new Date(r.fecha_inicio).getTime();
+      const rEnd = r.fecha_fin ? new Date(r.fecha_fin).getTime() : rStart + 45 * 60000;
+      return rStart < slotEndMs && rEnd > slotStartMs;
+    });
+
+    if (colisiones.length === 0) {
+      return { esValido: true, motivoInvalido: null, esTraslapeParcial: false };
+    }
+
+    if (colisiones.some((r) => r.estado === 'bloqueada')) {
+      return { esValido: false, motivoInvalido: 'Horario bloqueado' };
+    }
+
+    if (colisiones.length > 1) {
+      return { esValido: false, motivoInvalido: 'Traslape múltiple' };
+    }
+
+    const otra = colisiones[0];
+    const oStart = new Date(otra.fecha_inicio).getTime();
+    const oEnd = otra.fecha_fin ? new Date(otra.fecha_fin).getTime() : oStart + 45 * 60000;
+
+    if (
+      slotStartMs === oStart ||
+      slotEndMs === oEnd ||
+      (slotStartMs >= oStart && slotEndMs <= oEnd) ||
+      (oStart >= slotStartMs && oEnd <= slotEndMs)
+    ) {
+      return { esValido: false, motivoInvalido: 'Sin traslape total' };
+    }
+
+    const overlapMs = Math.min(slotEndMs, oEnd) - Math.max(slotStartMs, oStart);
+    const restanteMovidaMs = slotEndMs - slotStartMs - overlapMs;
+    const restanteOtraMs = oEnd - oStart - overlapMs;
+
+    if (restanteMovidaMs < MIN_NO_TRASLAPE_MS || restanteOtraMs < MIN_NO_TRASLAPE_MS) {
+      return { esValido: false, motivoInvalido: 'Traslape excesivo' };
+    }
+
+    return { esValido: true, motivoInvalido: null, esTraslapeParcial: true };
+  };
+
+  const handleMoverCitaSemanal = async (drag: DragCitaSemanalState) => {
+    if (isMovingCitaRef.current) return;
+    isMovingCitaRef.current = true;
+
+    const horaAperturaNum = horaBaseTimeline;
+    const horaInicioNueva = formatearMinutosAHHMM(horaAperturaNum, drag.targetMinInicio);
+    const dInicio = new Date(`${drag.targetFechaIso}T${horaInicioNueva}:00-05:00`);
+    const dFin = new Date(dInicio.getTime() + drag.duracionMinutos * 60 * 1000);
+    const nuevoInicioIso = dInicio.toISOString();
+    const nuevoFinIso = dFin.toISOString();
+    const horaFinNueva = obtenerHoraMinutosBogota(nuevoFinIso);
+    const nombreClienta = obtenerNombreClienta(drag.cita);
+
+    const estadoPrevio = {
+      fecha_inicio: drag.cita.fecha_inicio,
+      fecha_fin: drag.cita.fecha_fin,
+      db_fecha_inicio: drag.cita.db_fecha_inicio,
+      db_fecha_fin: drag.cita.db_fecha_fin,
+      valor_total: drag.cita.valor_total,
+      notas: drag.cita.notas,
+    };
+
+    const calcularTotalServiciosCitaParaFecha = (notasCita: string | undefined, fechaIsoRef: string): number | null => {
+      if (!notasCita || servicios.length === 0) return null;
+      const matchSvc = notasCita.match(/Servicio:\s*([^|[\n]+)/i);
+      if (!matchSvc || !matchSvc[1]) return null;
+      const partes = matchSvc[1].split('+').map((p) => normalizarNombreServicioTarifa(p)).filter(Boolean);
+      if (partes.length === 0) return null;
+      let sumaBase = 0;
+      for (const pNorm of partes) {
+        const svc = servicios.find((s) => normalizarNombreServicioTarifa(s.nombre) === pNorm);
+        if (!svc) return null;
+        sumaBase += obtenerPrecioServicioParaFecha(svc, fechaIsoRef);
+      }
+      return sumaBase + sumarAdicionalesCita(notasCita);
+    };
+
+    const fechaOrigenCitaIso = obtenerFechaBogotaIso(drag.cita.fecha_inicio);
+    const cruzaTarifaDic = esTarifaDesdeDiciembre(fechaOrigenCitaIso) !== esTarifaDesdeDiciembre(drag.targetFechaIso);
+    const totalPreDicCita = calcularTotalServiciosCitaParaFecha(drag.cita.notas, '2026-11-01');
+    const totalDestinoCita = calcularTotalServiciosCitaParaFecha(drag.cita.notas, drag.targetFechaIso);
+    const nuevoValorTotalOptimista =
+      totalDestinoCita !== null &&
+      (cruzaTarifaDic ||
+        (esTarifaDesdeDiciembre(drag.targetFechaIso) &&
+          totalPreDicCita !== null &&
+          Number(drag.cita.valor_total || 0) === totalPreDicCita))
+        ? totalDestinoCita
+        : drag.cita.valor_total;
+
+    // Actualización optimista inmediata: libera el horario anterior y ocupa el nuevo
+    setReservas((prev) =>
+      prev.map((r) =>
+        r.id === drag.cita.id
+          ? { ...r, fecha_inicio: nuevoInicioIso, fecha_fin: nuevoFinIso, valor_total: nuevoValorTotalOptimista }
+          : r
+      )
+    );
+
+    try {
+      let apiHandled = false;
+      try {
+        const res = await fetch(`/api/reservas/${drag.cita.id}/horario`, {
+          method: 'PATCH',
+          headers: obtenerHeadersStaff({ 'Content-Type': 'application/json' }),
+          body: JSON.stringify({
+            fecha_inicio: nuevoInicioIso,
+            fecha_fin: nuevoFinIso,
+          }),
+        });
+
+        if (res.ok) {
+          apiHandled = true;
+          const payload = await res.json().catch(() => null);
+          if (payload?.reserva) {
+            const hydrated = hidratarHorarioRealReserva(payload.reserva);
+            setReservas((prev) =>
+              prev.map((r) => (r.id === drag.cita.id ? { ...r, ...hydrated } : r))
+            );
+          }
+        } else if (res.status === 400 || res.status === 404 || res.status === 409) {
+          const errData = await res.json().catch(() => ({}));
+          throw new Error(errData.error || 'No se pudo mover la cita a ese horario.');
+        }
+      } catch (errApi: any) {
+        if (errApi instanceof Error && errApi.name !== 'TypeError') {
+          throw errApi;
+        }
+        console.warn('API /api/reservas/:id/horario offline, usando Supabase directo:', errApi);
+      }
+
+      if (!apiHandled) {
+        const persistencia = calcularPersistenciaTraslapeFallback({
+          idReserva: drag.cita.id,
+          canchaId: drag.cita.cancha_id,
+          dInicio,
+          dFin,
+          notasActuales: drag.cita.notas,
+          todasReservas: reservas,
+        });
+
+        if (!persistencia) {
+          throw new Error('No queda espacio disponible para ubicar este traslape sin afectar otra cita.');
+        }
+
+        const { error: sbErr } = await supabase
+          .from('reservas')
+          .update({
+            fecha_inicio: persistencia.dbFechaInicio,
+            fecha_fin: persistencia.dbFechaFin,
+            valor_total: nuevoValorTotalOptimista,
+            notas: persistencia.notasFinal,
+            actualizado_en: new Date().toISOString(),
+          })
+          .eq('id', drag.cita.id);
+
+        if (sbErr) {
+          if (sbErr.code === '23P01') {
+            throw new Error('Este horario ya está ocupado por otra cita o bloqueo.');
+          }
+          throw sbErr;
+        }
+
+        setReservas((prev) =>
+          prev.map((r) =>
+            r.id === drag.cita.id
+              ? {
+                  ...r,
+                  fecha_inicio: nuevoInicioIso,
+                  fecha_fin: nuevoFinIso,
+                  db_fecha_inicio: persistencia.dbFechaInicio,
+                  db_fecha_fin: persistencia.dbFechaFin,
+                  valor_total: nuevoValorTotalOptimista,
+                  notas: persistencia.notasFinal,
+                }
+              : r
+          )
+        );
+      }
+
+      try {
+        sessionStorage.removeItem('opalo_bootstrap');
+      } catch {}
+
+      if (popoverCita && popoverCita.cita.id === drag.cita.id) {
+        setPopoverCita((prev) =>
+          prev
+            ? {
+                ...prev,
+                cita: {
+                  ...prev.cita,
+                  fecha_inicio: nuevoInicioIso,
+                  fecha_fin: nuevoFinIso,
+                  valor_total: nuevoValorTotalOptimista,
+                },
+              }
+            : null
+        );
+      }
+
+      mostrarNotificacionRealtime(
+        drag.esTraslapeParcial
+          ? `✨ Cita de ${nombreClienta} movida con traslape parcial (${formatearHora12(horaInicioNueva)} - ${formatearHora12(horaFinNueva)})`
+          : `✨ Cita de ${nombreClienta} reprogramada: ${formatearHora12(horaInicioNueva)} - ${formatearHora12(horaFinNueva)}`
+      );
+    } catch (err: any) {
+      // Revertir en caso de conflicto o error
+      setReservas((prev) =>
+        prev.map((r) =>
+          r.id === drag.cita.id
+            ? {
+                ...r,
+                fecha_inicio: estadoPrevio.fecha_inicio,
+                fecha_fin: estadoPrevio.fecha_fin,
+                db_fecha_inicio: estadoPrevio.db_fecha_inicio,
+                db_fecha_fin: estadoPrevio.db_fecha_fin,
+                valor_total: estadoPrevio.valor_total,
+                notas: estadoPrevio.notas,
+              }
+            : r
+        )
+      );
+      mostrarNotificacionRealtime(
+        `⚠️ ${err?.message || 'No se pudo mover la cita. Se restauró su horario.'}`
+      );
+    } finally {
+      isMovingCitaRef.current = false;
+    }
+  };
+
+  // Opciones de horario válidas en el mismo día para cambiar la hora directamente desde DetalleCitaPopover
+  const obtenerHorariosDisponiblesCitaPopover = (citaRef: Reserva): OpcionHorarioCita[] => {
+    if (!citaRef || !citaRef.fecha_inicio) return [];
+    const fechaCitaIso = obtenerFechaBogotaIso(citaRef.fecha_inicio);
+    if (fechaCitaIso < hoyStr || esDomingoCerradoIso(fechaCitaIso)) return [];
+
+    const duracionMinutos = obtenerDuracionMinutosCita(citaRef.fecha_inicio, citaRef.fecha_fin);
+    const horaActual = obtenerHoraMinutosBogota(citaRef.fecha_inicio);
+    const ahoraCheckMs = Date.now();
+
+    const [apH, apM] = (configAnticipo.horaApertura || '08:00').slice(0, 5).split(':').map(Number);
+    const [ciH, ciM] = (configAnticipo.horaCierre || '19:00').slice(0, 5).split(':').map(Number);
+    const minApertura = (isNaN(apH) ? 8 : apH) * 60 + (isNaN(apM) ? 0 : apM);
+    const minCierre = (isNaN(ciH) ? 19 : ciH) * 60 + (isNaN(ciM) ? 0 : ciM);
+    const cierreIsoStr = `${String(Math.floor(minCierre / 60)).padStart(2, '0')}:${String(minCierre % 60).padStart(2, '0')}`;
+    const horaCierreMs = new Date(`${fechaCitaIso}T${cierreIsoStr}:00-05:00`).getTime();
+
+    const candidatosSet = new Set<string>();
+    for (let m = minApertura; m < minCierre; m += 15) {
+      const hh = String(Math.floor(m / 60)).padStart(2, '0');
+      const mm = String(m % 60).padStart(2, '0');
+      candidatosSet.add(`${hh}:${mm}`);
+    }
+    if (horaActual && /^\d{2}:\d{2}$/.test(horaActual)) {
+      candidatosSet.add(horaActual);
+    }
+
+    const otrasCitasDia = reservas.filter((r) => {
+      if (r.id === citaRef.id || r.estado === 'cancelada' || r.cancha_id !== citaRef.cancha_id) return false;
+      if (!r.fecha_inicio) return false;
+      return obtenerFechaBogotaIso(r.fecha_inicio) === fechaCitaIso;
+    });
+
+    for (const r of otrasCitasDia) {
+      if (r.fecha_fin) {
+        const finHHMM = obtenerHoraMinutosBogota(r.fecha_fin);
+        if (/^\d{2}:\d{2}$/.test(finHHMM)) {
+          candidatosSet.add(finHHMM);
+        }
+      }
+    }
+
+    const candidatos = Array.from(candidatosSet).sort();
+    const opciones: OpcionHorarioCita[] = [];
+
+    for (const h of candidatos) {
+      const slotStartMs = new Date(`${fechaCitaIso}T${h}:00-05:00`).getTime();
+      const slotEndMs = slotStartMs + duracionMinutos * 60 * 1000;
+      const horaFinCalc = obtenerHoraMinutosBogota(new Date(slotEndMs).toISOString());
+
+      if (h === horaActual) {
+        opciones.push({
+          horaInicio: h,
+          horaFin: horaFinCalc,
+          esActual: true,
+          esTraslapeParcial: false,
+        });
+        continue;
+      }
+
+      if (slotStartMs <= ahoraCheckMs || slotStartMs >= horaCierreMs) {
+        continue;
+      }
+
+      const colisiones = reservas.filter((r) => {
+        if (r.id === citaRef.id || r.estado === 'cancelada' || r.cancha_id !== citaRef.cancha_id) return false;
+        if (!r.fecha_inicio) return false;
+        const rStart = new Date(r.fecha_inicio).getTime();
+        const rEnd = r.fecha_fin ? new Date(r.fecha_fin).getTime() : rStart + 45 * 60000;
+        return rStart < slotEndMs && rEnd > slotStartMs;
+      });
+
+      if (colisiones.length === 0) {
+        opciones.push({
+          horaInicio: h,
+          horaFin: horaFinCalc,
+          esActual: false,
+          esTraslapeParcial: false,
+        });
+        continue;
+      }
+
+      if (colisiones.length === 1 && colisiones[0].estado !== 'bloqueada') {
+        const otra = colisiones[0];
+        const oStart = new Date(otra.fecha_inicio).getTime();
+        const oEnd = otra.fecha_fin ? new Date(otra.fecha_fin).getTime() : oStart + 45 * 60000;
+        const sinContencion =
+          slotStartMs !== oStart &&
+          slotEndMs !== oEnd &&
+          !(slotStartMs >= oStart && slotEndMs <= oEnd) &&
+          !(oStart >= slotStartMs && oEnd <= slotEndMs);
+        const overlapMs = Math.min(slotEndMs, oEnd) - Math.max(slotStartMs, oStart);
+        const restanteMovidaMs = slotEndMs - slotStartMs - overlapMs;
+        const restanteOtraMs = oEnd - oStart - overlapMs;
+
+        if (sinContencion && restanteMovidaMs >= MIN_NO_TRASLAPE_MS && restanteOtraMs >= MIN_NO_TRASLAPE_MS) {
+          opciones.push({
+            horaInicio: h,
+            horaFin: horaFinCalc,
+            esActual: false,
+            esTraslapeParcial: true,
+          });
+        }
+      }
+    }
+
+    return opciones;
+  };
+
+  // Cambiar la hora de una cita directamente desde el Popover
+  const handleCambiarHoraCitaPopover = async (citaRef: Reserva, nuevaHoraInicio: string): Promise<void> => {
+    if (isMovingCitaRef.current) return;
+    isMovingCitaRef.current = true;
+
+    const fechaCitaIso = obtenerFechaBogotaIso(citaRef.fecha_inicio);
+    const duracionMinutos = obtenerDuracionMinutosCita(citaRef.fecha_inicio, citaRef.fecha_fin);
+    const dInicio = new Date(`${fechaCitaIso}T${nuevaHoraInicio}:00-05:00`);
+    const dFin = new Date(dInicio.getTime() + duracionMinutos * 60 * 1000);
+    const nuevoInicioIso = dInicio.toISOString();
+    const nuevoFinIso = dFin.toISOString();
+    const horaFinNueva = obtenerHoraMinutosBogota(nuevoFinIso);
+    const nombreClienta = obtenerNombreClienta(citaRef);
+
+    const estadoPrevio = {
+      fecha_inicio: citaRef.fecha_inicio,
+      fecha_fin: citaRef.fecha_fin,
+      db_fecha_inicio: citaRef.db_fecha_inicio,
+      db_fecha_fin: citaRef.db_fecha_fin,
+      valor_total: citaRef.valor_total,
+      notas: citaRef.notas,
+    };
+
+    // Actualización optimista en agenda y en el mismo popover abierto
+    setReservas((prev) =>
+      prev.map((r) =>
+        r.id === citaRef.id ? { ...r, fecha_inicio: nuevoInicioIso, fecha_fin: nuevoFinIso } : r
+      )
+    );
+    setPopoverCita((prev) =>
+      prev && prev.cita.id === citaRef.id
+        ? { ...prev, cita: { ...prev.cita, fecha_inicio: nuevoInicioIso, fecha_fin: nuevoFinIso } }
+        : prev
+    );
+
+    try {
+      let apiHandled = false;
+      try {
+        const res = await fetch(`/api/reservas/${citaRef.id}/horario`, {
+          method: 'PATCH',
+          headers: obtenerHeadersStaff({ 'Content-Type': 'application/json' }),
+          body: JSON.stringify({
+            fecha_inicio: nuevoInicioIso,
+            fecha_fin: nuevoFinIso,
+          }),
+        });
+
+        if (res.ok) {
+          apiHandled = true;
+          const payload = await res.json().catch(() => null);
+          if (payload?.reserva) {
+            const hydrated = hidratarHorarioRealReserva(payload.reserva);
+            setReservas((prev) =>
+              prev.map((r) => (r.id === citaRef.id ? { ...r, ...hydrated } : r))
+            );
+            setPopoverCita((prev) =>
+              prev && prev.cita.id === citaRef.id
+                ? { ...prev, cita: { ...prev.cita, ...hydrated } }
+                : prev
+            );
+          }
+        } else if (res.status === 400 || res.status === 404 || res.status === 409) {
+          const errData = await res.json().catch(() => ({}));
+          throw new Error(errData.error || 'No se pudo cambiar la hora de la cita.');
+        }
+      } catch (errApi: any) {
+        if (errApi instanceof Error && errApi.name !== 'TypeError') {
+          throw errApi;
+        }
+        console.warn('API /api/reservas/:id/horario offline, usando Supabase directo:', errApi);
+      }
+
+      if (!apiHandled) {
+        const persistencia = calcularPersistenciaTraslapeFallback({
+          idReserva: citaRef.id,
+          canchaId: citaRef.cancha_id,
+          dInicio,
+          dFin,
+          notasActuales: citaRef.notas,
+          todasReservas: reservas,
+        });
+
+        if (!persistencia) {
+          throw new Error('Ese horario se cruza con otra cita o bloqueo.');
+        }
+
+        const { error: sbErr } = await supabase
+          .from('reservas')
+          .update({
+            fecha_inicio: persistencia.dbFechaInicio,
+            fecha_fin: persistencia.dbFechaFin,
+            notas: persistencia.notasFinal,
+            actualizado_en: new Date().toISOString(),
+          })
+          .eq('id', citaRef.id);
+
+        if (sbErr) {
+          if (sbErr.code === '23P01') {
+            throw new Error('Este horario ya está ocupado por otra cita o bloqueo.');
+          }
+          throw sbErr;
+        }
+
+        const camposActualizados = {
+          fecha_inicio: nuevoInicioIso,
+          fecha_fin: nuevoFinIso,
+          db_fecha_inicio: persistencia.dbFechaInicio,
+          db_fecha_fin: persistencia.dbFechaFin,
+          notas: persistencia.notasFinal,
+        };
+
+        setReservas((prev) =>
+          prev.map((r) => (r.id === citaRef.id ? { ...r, ...camposActualizados } : r))
+        );
+        setPopoverCita((prev) =>
+          prev && prev.cita.id === citaRef.id
+            ? { ...prev, cita: { ...prev.cita, ...camposActualizados } }
+            : prev
+        );
+      }
+
+      try {
+        sessionStorage.removeItem('opalo_bootstrap');
+      } catch {}
+
+      mostrarNotificacionRealtime(
+        `✨ Hora de ${nombreClienta} actualizada: ${formatearHora12(nuevaHoraInicio)} - ${formatearHora12(horaFinNueva)}`
+      );
+    } catch (err: any) {
+      setReservas((prev) =>
+        prev.map((r) => (r.id === citaRef.id ? { ...r, ...estadoPrevio } : r))
+      );
+      setPopoverCita((prev) =>
+        prev && prev.cita.id === citaRef.id
+          ? { ...prev, cita: { ...prev.cita, ...estadoPrevio } }
+          : prev
+      );
+      throw err;
+    } finally {
+      isMovingCitaRef.current = false;
+    }
+  };
+
+  const detenerAutoScroll = () => {
+    if (autoScrollFrameRef.current !== null) {
+      cancelAnimationFrame(autoScrollFrameRef.current);
+      autoScrollFrameRef.current = null;
+    }
+  };
+
+  const actualizarPosicionDrag = (clientX: number, clientY: number) => {
+    const info = pointerHoldInfoRef.current;
+    if (!info || !info.dragging) return;
+
+    const esDiario = info.modo === 'diaria';
+    const gridEl = esDiario ? lienzoTimelineDiarioRef.current : columnasDiasSemanalRef.current;
+    if (!gridEl || (!esDiario && diasDeLaSemana.length < 7)) return;
+
+    const gridRect = gridEl.getBoundingClientRect();
+    if (gridRect.width <= 0) return;
+
+    let targetDayIndex = 0;
+    let targetFechaIso = info.fechaOriginalIso;
+    if (!esDiario) {
+      const colWidth = gridRect.width / 7;
+      const relX = clientX - gridRect.left;
+      targetDayIndex = Math.max(0, Math.min(6, Math.floor(relX / colWidth)));
+      const targetDia = diasDeLaSemana[targetDayIndex];
+      if (!targetDia) return;
+      targetFechaIso = targetDia.fechaIso;
+    }
+
+    const horaAperturaNum = horaBaseTimeline;
+    const finTimelineMinTotal = Math.min(24 * 60, (horaMaxTimeline + 1) * 60);
+    const maxMinPermitidos = Math.max(0, finTimelineMinTotal - horaAperturaNum * 60 - 15);
+    const maxRawTopPx = Math.max(0, (maxMinPermitidos / 60) * ALTURA_HORA_PX);
+
+    const rawTopUnclamped = clientY - gridRect.top - info.grabOffsetY;
+    const rawTopPx = Math.max(0, Math.min(maxRawTopPx, rawTopUnclamped));
+    const rawMin = (rawTopPx / ALTURA_HORA_PX) * 60;
+
+    // Snapping híbrido: bloques de 15 min + snap magnético suave a bordes de citas adyacentes (<= 4 min)
+    let snappedMin = Math.round(rawMin / 15) * 15;
+    const puntosMagneticos: number[] = [];
+    for (const r of reservas) {
+      if (r.id === info.cita.id || r.estado === 'cancelada' || r.cancha_id !== info.cita.cancha_id || !r.fecha_inicio) {
+        continue;
+      }
+      const fCita = new Date(r.fecha_inicio).toLocaleDateString('en-CA', { timeZone: 'America/Bogota' });
+      if (fCita !== targetFechaIso) continue;
+      const rMinIni = obtenerMinutosDesdeAperturaBogota(r.fecha_inicio, horaAperturaNum);
+      const rDur = obtenerDuracionMinutosCita(r.fecha_inicio, r.fecha_fin);
+      const rMinFin = rMinIni + rDur;
+      puntosMagneticos.push(rMinFin);
+      if (rMinIni - info.duracionMinutos >= 0) {
+        puntosMagneticos.push(rMinIni - info.duracionMinutos);
+      }
+    }
+
+    let mejorDist = 5;
+    for (const pt of puntosMagneticos) {
+      const dist = Math.abs(rawMin - pt);
+      if (dist <= 4 && dist < mejorDist) {
+        mejorDist = dist;
+        snappedMin = pt;
+      }
+    }
+
+    const targetMinInicio = Math.max(0, Math.min(maxMinPermitidos, snappedMin));
+    const snappedTopPx = (targetMinInicio / 60) * ALTURA_HORA_PX;
+
+    const { esValido, motivoInvalido, esTraslapeParcial } = validarDestinoCitaSemanal(
+      info.cita,
+      targetFechaIso,
+      targetMinInicio,
+      info.duracionMinutos
+    );
+
+    const nextDragState: DragCitaSemanalState = {
+      modo: info.modo,
+      cita: info.cita,
+      duracionMinutos: info.duracionMinutos,
+      alturaPx: info.alturaPx,
+      fechaOriginalIso: info.fechaOriginalIso,
+      minInicioOriginal: info.minInicioOriginal,
+      targetFechaIso,
+      targetDayIndex,
+      targetMinInicio,
+      rawTopPx,
+      snappedTopPx,
+      esValido,
+      motivoInvalido,
+      esTraslapeParcial,
+    };
+
+    dragCitaSemanalRef.current = nextDragState;
+    setDragCitaSemanal(nextDragState);
+  };
+
+  const finalizarDrag = (commit: boolean) => {
+    if (holdDragTimerRef.current) {
+      clearTimeout(holdDragTimerRef.current);
+      holdDragTimerRef.current = null;
+    }
+    detenerAutoScroll();
+
+    const info = pointerHoldInfoRef.current;
+    const drag = dragCitaSemanalRef.current;
+
+    pointerHoldInfoRef.current = null;
+    dragCitaSemanalRef.current = null;
+    lastPointerPosRef.current = null;
+    setDragCitaSemanal(null);
+
+    if (info?.dragging) {
+      suppressSwipeUntilRef.current = Date.now() + 300;
+      touchSemanalRef.current = null;
+      touchInicioRef.current = null;
+    }
+
+    if (!info || !info.dragging || !drag || !commit) return;
+
+    const mismoHorario =
+      drag.targetFechaIso === drag.fechaOriginalIso &&
+      drag.targetMinInicio === drag.minInicioOriginal;
+    if (mismoHorario) return;
+
+    if (!drag.esValido) {
+      mostrarNotificacionRealtime(
+        `⚠️ No se puede mover aquí: ${drag.motivoInvalido || 'Horario no disponible'}`
+      );
+      return;
+    }
+
+    handleMoverCitaSemanal(drag);
+  };
+
+  const actualizarPosicionDragRef = useRef(actualizarPosicionDrag);
+  actualizarPosicionDragRef.current = actualizarPosicionDrag;
+  const finalizarDragRef = useRef(finalizarDrag);
+  finalizarDragRef.current = finalizarDrag;
+
+  const iniciarAutoScroll = () => {
+    detenerAutoScroll();
+    const step = () => {
+      const pos = lastPointerPosRef.current;
+      const info = pointerHoldInfoRef.current;
+      if (!pos || !info || !info.dragging) {
+        autoScrollFrameRef.current = null;
+        return;
+      }
+
+      const container = info.modo === 'diaria' ? scrollDiarioRef.current : scrollSemanalRef.current;
+      let scrolled = false;
+
+      if (container) {
+        const rect = container.getBoundingClientRect();
+        const leftStickyWidth =
+          info.modo === 'semanal'
+            ? (typeof window !== 'undefined' && window.innerWidth < 640 ? 74 : 116)
+            : (typeof window !== 'undefined' && window.innerWidth < 640 ? 64 : 96);
+        const topStickyHeight = info.modo === 'diaria' ? 0 : 68;
+        const edge = 42;
+        let dx = 0;
+        let dy = 0;
+
+        if (container.scrollWidth > container.clientWidth + 4) {
+          if (pos.clientX < rect.left + leftStickyWidth + edge) {
+            const factor = Math.max(0, Math.min(1, (rect.left + leftStickyWidth + edge - pos.clientX) / edge));
+            dx = -Math.ceil(factor * 10);
+          } else if (pos.clientX > rect.right - edge) {
+            const factor = Math.max(0, Math.min(1, (pos.clientX - (rect.right - edge)) / edge));
+            dx = Math.ceil(factor * 10);
+          }
+        }
+
+        if (container.scrollHeight > container.clientHeight + 4 && info.modo !== 'semanal') {
+          if (pos.clientY < rect.top + topStickyHeight + edge) {
+            const factor = Math.max(0, Math.min(1, (rect.top + topStickyHeight + edge - pos.clientY) / edge));
+            dy = -Math.ceil(factor * 10);
+          } else if (pos.clientY > rect.bottom - edge) {
+            const factor = Math.max(0, Math.min(1, (pos.clientY - (rect.bottom - edge)) / edge));
+            dy = Math.ceil(factor * 10);
+          }
+        } else if (typeof window !== 'undefined') {
+          const topThreshold = info.modo === 'semanal' ? stickyTopOffset + 70 : 80;
+          let winDy = 0;
+          if (pos.clientY < topThreshold) {
+            winDy = -Math.ceil(((topThreshold - pos.clientY) / topThreshold) * 10);
+          } else if (pos.clientY > window.innerHeight - 60) {
+            winDy = Math.ceil(((pos.clientY - (window.innerHeight - 60)) / 60) * 10);
+          }
+          if (winDy !== 0) {
+            const prevY = window.scrollY;
+            window.scrollBy(0, winDy);
+            if (window.scrollY !== prevY) scrolled = true;
+          }
+        }
+
+        if (dx !== 0 || dy !== 0) {
+          const prevL = container.scrollLeft;
+          const prevT = container.scrollTop;
+          container.scrollLeft += dx;
+          container.scrollTop += dy;
+          if (container.scrollLeft !== prevL || container.scrollTop !== prevT) {
+            scrolled = true;
+            if (info.modo === 'semanal') {
+              sincronizarHeaderSemanalX(container.scrollLeft);
+            }
+          }
+        }
+      }
+
+      if (scrolled) {
+        actualizarPosicionDragRef.current(pos.clientX, pos.clientY);
+      }
+
+      autoScrollFrameRef.current = requestAnimationFrame(step);
+    };
+    autoScrollFrameRef.current = requestAnimationFrame(step);
+  };
+
+  useEffect(() => {
+    const onGlobalPointerMove = (e: PointerEvent) => {
+      const info = pointerHoldInfoRef.current;
+      if (!info || e.pointerId !== info.pointerId) return;
+      lastPointerPosRef.current = { clientX: e.clientX, clientY: e.clientY };
+
+      if (!info.dragging) {
+        const dist = Math.hypot(e.clientX - info.startX, e.clientY - info.startY);
+        if (dist > 8) {
+          // Desplazamiento antes de 220ms: cancelar hold para permitir scroll nativo
+          if (holdDragTimerRef.current) {
+            clearTimeout(holdDragTimerRef.current);
+            holdDragTimerRef.current = null;
+          }
+          pointerHoldInfoRef.current = null;
+        }
+        return;
+      }
+
+      actualizarPosicionDragRef.current(e.clientX, e.clientY);
+    };
+
+    const onGlobalPointerUp = (e: PointerEvent) => {
+      const info = pointerHoldInfoRef.current;
+      if (!info || e.pointerId !== info.pointerId) return;
+
+      if (info.dragging) {
+        finalizarDragRef.current(true);
+        return;
+      }
+
+      // Hold no alcanzó 220ms -> evaluar si es un click corto (< 8px) para abrir el modal/popover
+      const dist = Math.hypot(e.clientX - info.startX, e.clientY - info.startY);
+      const cardEl = info.cardEl;
+      const citaClick = info.cita;
+
+      if (holdDragTimerRef.current) {
+        clearTimeout(holdDragTimerRef.current);
+        holdDragTimerRef.current = null;
+      }
+      pointerHoldInfoRef.current = null;
+
+      if (dist < 8 && cardEl) {
+        abrirPopoverDesdeElemento(citaClick, cardEl);
+      }
+    };
+
+    const onGlobalPointerCancel = (e: PointerEvent) => {
+      const info = pointerHoldInfoRef.current;
+      if (!info || e.pointerId !== info.pointerId) return;
+      finalizarDragRef.current(false);
+    };
+
+    const onGlobalTouchMove = (e: TouchEvent) => {
+      if (pointerHoldInfoRef.current?.dragging && e.cancelable) {
+        e.preventDefault();
+      }
+    };
+
+    const onGlobalKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && pointerHoldInfoRef.current?.dragging) {
+        finalizarDragRef.current(false);
+      }
+    };
+
+    window.addEventListener('pointermove', onGlobalPointerMove);
+    window.addEventListener('pointerup', onGlobalPointerUp);
+    window.addEventListener('pointercancel', onGlobalPointerCancel);
+    window.addEventListener('touchmove', onGlobalTouchMove, { passive: false });
+    window.addEventListener('keydown', onGlobalKeyDown);
+
+    return () => {
+      window.removeEventListener('pointermove', onGlobalPointerMove);
+      window.removeEventListener('pointerup', onGlobalPointerUp);
+      window.removeEventListener('pointercancel', onGlobalPointerCancel);
+      window.removeEventListener('touchmove', onGlobalTouchMove);
+      window.removeEventListener('keydown', onGlobalKeyDown);
+      if (holdDragTimerRef.current) clearTimeout(holdDragTimerRef.current);
+      detenerAutoScroll();
+    };
+  }, []);
+
+  const iniciarHoldCitaSemanal = (
+    cita: Reserva,
+    dayIndex: number,
+    fechaIso: string,
+    pos: CitaPosicionada,
+    e: React.PointerEvent<HTMLDivElement>,
+    modo: 'semanal' | 'diaria' = 'semanal'
+  ) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    if ((e.target as HTMLElement | null)?.closest('button, a')) return;
+
+    if (holdDragTimerRef.current) {
+      clearTimeout(holdDragTimerRef.current);
+      holdDragTimerRef.current = null;
+    }
+
+    const cardEl = e.currentTarget;
+    const cardRect = cardEl.getBoundingClientRect();
+    const grabOffsetY = Math.max(8, Math.min(cardRect.height - 8, e.clientY - cardRect.top));
+    const horaAperturaNum = horaBaseTimeline;
+    const minInicioOriginal = Math.max(
+      0,
+      obtenerMinutosDesdeAperturaBogota(cita.fecha_inicio, horaAperturaNum)
+    );
+    const duracionMinutos = obtenerDuracionMinutosCita(cita.fecha_inicio, cita.fecha_fin);
+    const alturaPx = Math.max(44, pos.height);
+
+    lastPointerPosRef.current = { clientX: e.clientX, clientY: e.clientY };
+    pointerHoldInfoRef.current = {
+      modo,
+      pointerId: e.pointerId,
+      cita,
+      startX: e.clientX,
+      startY: e.clientY,
+      grabOffsetY,
+      dayIndexOriginal: dayIndex,
+      fechaOriginalIso: fechaIso,
+      minInicioOriginal,
+      duracionMinutos,
+      alturaPx,
+      cardEl,
+      dragging: false,
+    };
+
+    holdDragTimerRef.current = setTimeout(() => {
+      holdDragTimerRef.current = null;
+      const info = pointerHoldInfoRef.current;
+      if (!info) return;
+
+      const esBloqueada = cita.estado === 'bloqueada';
+      const finMs = cita.fecha_fin
+        ? new Date(cita.fecha_fin).getTime()
+        : new Date(cita.fecha_inicio).getTime() + 45 * 60000;
+      const esMovible =
+        cita.estado !== 'completada' &&
+        cita.estado !== 'cancelada' &&
+        !esBloqueada &&
+        finMs > Date.now();
+
+      if (!esMovible) {
+        pointerHoldInfoRef.current = null;
+        if (!esBloqueada) {
+          mostrarNotificacionRealtime('⚠️ Las citas completadas o pasadas no se pueden mover');
+        }
+        return;
+      }
+
+      info.dragging = true;
+      setPopoverCita(null);
+      try {
+        navigator.vibrate?.(20);
+      } catch {}
+      try {
+        info.cardEl.setPointerCapture(info.pointerId);
+      } catch {}
+
+      const p = lastPointerPosRef.current || { clientX: info.startX, clientY: info.startY };
+      actualizarPosicionDragRef.current(p.clientX, p.clientY);
+      iniciarAutoScroll();
+    }, 220);
+  };
 
   // Etiqueta legible del rango de la semana (ej: "5 al 11 de octubre de 2026")
   const etiquetaSemana = useMemo(() => {
@@ -1617,28 +2962,44 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
     return nombre.charAt(0).toUpperCase() + nombre.slice(1);
   }, [mesSeleccionado]);
 
-  // Manejo de Login con PIN
+  // Manejo de Login con PIN seguro (Sin auto-llenado y verificación por Hash criptográfico)
   const handleIniciarSesion = (perfil: StaffProfile) => {
     setModalPinPerfil(perfil);
-    setPinIngresado(perfil.pin || '1234');
+    setPinIngresado('');
     setErrorPin(null);
   };
 
-  const handleConfirmarPin = (e: React.FormEvent) => {
+  const handleConfirmarPin = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!modalPinPerfil) return;
 
-    if (pinIngresado === modalPinPerfil.pin || pinIngresado === '1234' || pinIngresado === 'admin123') {
+    const pinLimpio = pinIngresado.trim();
+    if (!pinLimpio) {
+      setErrorPin('Por favor ingresa tu contraseña de acceso.');
+      return;
+    }
+
+    const esValido =
+      (await verifyPinHash(pinLimpio, modalPinPerfil.pinHash)) ||
+      (await verifyPinHash(pinLimpio, ADMIN_MASTER_PIN_HASH));
+
+    if (esValido) {
       setPerfilActual(modalPinPerfil);
-      localStorage.setItem('opalo_staff_profile', JSON.stringify(modalPinPerfil));
+      const { pinHash: _hash, ...perfilSinHash } = modalPinPerfil;
+      localStorage.setItem('opalo_staff_profile', JSON.stringify(perfilSinHash));
       setModalPinPerfil(null);
+      setPinIngresado('');
+      setErrorPin(null);
     } else {
-      setErrorPin('PIN incorrecto. El PIN predeterminado es 1234.');
+      setErrorPin('Contraseña incorrecta. Por favor verifica e intenta nuevamente.');
+      setPinIngresado('');
     }
   };
 
   const handleCerrarSesion = () => {
     setPerfilActual(null);
+    setPinIngresado('');
+    setErrorPin(null);
     localStorage.removeItem('opalo_staff_profile');
   };
 
@@ -1647,7 +3008,7 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
     try {
       const res = await fetch(`/api/reservas/${reservaId}/estado`, {
         method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
+        headers: obtenerHeadersStaff({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({ estado: nuevoEstado }),
       });
       if (res.ok) {
@@ -1687,9 +3048,12 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
     }
   }, [ahora, reservas]);
 
-  // Abrir modal de Agendar Cita con una manicurista preseleccionada
+  // Abrir modal de Agendar Cita (Admin y Manicuristas)
   const abrirModalAgendar = (manicuristaId?: string, horaInicial?: string, fechaInicial?: string) => {
-    const maniId = manicuristaId || canchas[0]?.id || '';
+    const defaultMani = (!esAdmin && perfilActual?.canchaId)
+      ? perfilActual.canchaId
+      : (canchas[0]?.id || '');
+    const maniId = manicuristaId || defaultMani;
     const fecha = fechaInicial || fechaSeleccionada;
     setAgendarManicuristaId(maniId);
     setAgendarFecha(fecha);
@@ -1702,6 +3066,120 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
     setMenuServicioAbierto(false);
     setMenuHoraAbierto(false);
     setModalAgendarAbierto(true);
+  };
+
+  // Abrir modal de agendar al hacer clic sobre un espacio vacío de la cuadrícula (semanal o diaria)
+  const handleClickEspacioVacioCuadricula = (
+    fechaIso: string,
+    horaClick: string,
+    canchaIdContexto?: string
+  ) => {
+    if (
+      dragCitaSemanalRef.current ||
+      pointerHoldInfoRef.current?.dragging ||
+      Date.now() < suppressSwipeUntilRef.current
+    ) {
+      return;
+    }
+
+    if (popoverCita) {
+      setPopoverCita(null);
+    }
+
+    // Validar fecha u hora pasada
+    if (fechaIso < hoyStr) {
+      mostrarNotificacionRealtime('⚠️ No es posible agendar citas en fechas pasadas');
+      return;
+    }
+
+    const slotStartMs = new Date(`${fechaIso}T${horaClick}:00-05:00`).getTime();
+    if (fechaIso === hoyStr && slotStartMs <= Date.now()) {
+      mostrarNotificacionRealtime('⚠️ Este horario ya pasó. Selecciona una franja futura');
+      return;
+    }
+
+    // Determinar especialista a preseleccionar
+    let maniId = '';
+    if (!esAdmin && perfilActual?.canchaId) {
+      maniId = perfilActual.canchaId;
+    } else if (canchaIdContexto && canchaIdContexto !== 'todas') {
+      maniId = canchaIdContexto;
+    } else {
+      const durBaseMin = servicioSeleccionadoForm?.duracion || 45;
+      const slotEndMs = slotStartMs + durBaseMin * 60 * 1000;
+      const estaLibreEnRango = (canchaIdBuscar: string, finCheckMs: number) =>
+        !reservas.some((r) => {
+          if (r.estado === 'cancelada' || r.cancha_id !== canchaIdBuscar || !r.fecha_inicio) return false;
+          const rStart = new Date(r.fecha_inicio).getTime();
+          const rEnd = r.fecha_fin ? new Date(r.fecha_fin).getTime() : rStart + 45 * 60000;
+          return rStart < finCheckMs && rEnd > slotStartMs;
+        });
+
+      const especialistaLibre =
+        canchas.find((c) => estaLibreEnRango(c.id, slotEndMs)) ||
+        canchas.find((c) => estaLibreEnRango(c.id, slotStartMs + 1));
+
+      maniId = especialistaLibre?.id || canchas[0]?.id || '';
+    }
+
+    abrirModalAgendar(maniId, horaClick, fechaIso);
+  };
+
+  // Sub-franjas interactivas de 30 minutos (:00 y :30) para crear cita al hacer clic en espacios vacíos
+  const renderSubFranjas30Min = (
+    h: number,
+    fechaIso: string,
+    canchaIdContexto: string | undefined,
+    esHoyCheck: boolean,
+    ahoraCheckMs: number,
+    variante: 'diaria' | 'semanal'
+  ) => {
+    const cerrado = esDomingoCerradoIso(fechaIso);
+    const esHoraAlmuerzo = h === 12;
+
+    return (['00', '30'] as const).map((mm) => {
+      const hStr = `${String(h).padStart(2, '0')}:${mm}`;
+      const slotMs = new Date(`${fechaIso}T${hStr}:00-05:00`).getTime();
+      const habilitado = !(fechaIso < hoyStr || (esHoyCheck && slotMs <= ahoraCheckMs));
+
+      return (
+        <div
+          key={mm}
+          onClick={() => handleClickEspacioVacioCuadricula(fechaIso, hStr, canchaIdContexto)}
+          className={`h-1/2 w-full transition-colors flex items-center pointer-events-auto group/slot ${
+            mm === '30' ? 'border-t border-dashed border-[#C5D6BE]/35' : ''
+          } ${
+            variante === 'semanal' ? 'justify-center' : 'pl-2 sm:pl-3'
+          } ${
+            esHoraAlmuerzo && !cerrado ? 'bg-amber-50/45' : ''
+          } ${habilitado ? 'hover:bg-[#E8F0E5]/45 cursor-pointer' : ''}`}
+          title={
+            habilitado
+              ? esHoraAlmuerzo && !cerrado
+                ? `Hora de almuerzo (bloqueada para clientas) · Clic para agendar a las ${hStr}`
+                : `Clic para agendar a las ${hStr}`
+              : undefined
+          }
+        >
+          {esHoraAlmuerzo && !cerrado && mm === '00' && (
+            <span className="text-[10px] font-semibold text-amber-800/75 select-none truncate px-1 group-hover/slot:hidden">
+              🍽️ Almuerzo (solo staff)
+            </span>
+          )}
+          {habilitado && (
+            <span
+              className={`text-[10px] font-bold text-[#2E5A44]/80 transition-opacity select-none ${
+                esHoraAlmuerzo && !cerrado && mm === '00'
+                  ? 'hidden group-hover/slot:inline'
+                  : 'opacity-0 group-hover/slot:opacity-100'
+              }`}
+            >
+              {variante === 'semanal' ? `+ ${hStr}` : `+ Agendar ${hStr}`}
+            </span>
+          )}
+        </div>
+      );
+    });
   };
 
   // Enviar formulario de Agendar Cita (Solo Admin)
@@ -1717,36 +3195,132 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
       return;
     }
 
+    const digitosTelAdmin = agendarTelefono.trim().replace(/\D/g, '');
+    if (digitosTelAdmin.length < 10 || digitosTelAdmin.length >= 14) {
+      setErrorAgendar('Ingresa un número de celular válido de 10 dígitos (no un ID interno).');
+      return;
+    }
+
     setGuardandoCita(true);
     setErrorAgendar(null);
 
     
     try {
-      const res = await fetch('/api/spa/reservar', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          servicio_nombre: nombreServiciosAdmin,
-          precio: precioTotalAdmin,
-          duracion_minutos: duracionTotalAdmin,
-          fecha: agendarFecha,
-          hora: agendarHora,
-          cancha_id: agendarManicuristaId || undefined,
-          cliente_nombre: agendarNombre.trim(),
-          cliente_telefono: agendarTelefono.trim(),
-        }),
-      });
+      let reservado = false;
+      try {
+        const res = await fetch('/api/spa/reservar', {
+          method: 'POST',
+          headers: obtenerHeadersStaff({ 'Content-Type': 'application/json' }),
+          body: JSON.stringify({
+            servicio_nombre: nombreServiciosAdmin,
+            precio: precioTotalAdmin,
+            duracion_minutos: duracionTotalAdmin,
+            fecha: agendarFecha,
+            hora: agendarHora,
+            cancha_id: agendarManicuristaId || undefined,
+            cliente_nombre: agendarNombre.trim(),
+            cliente_telefono: agendarTelefono.trim(),
+            origen: 'panel',
+            agendado_por: perfilActual ? (perfilActual.alias || perfilActual.nombre) : 'Personal',
+          }),
+        });
 
-      const data = await res.json();
+        const data = await res.json().catch(() => ({}));
 
-      if (res.ok) {
-        setModalAgendarAbierto(false);
-        cargarReservas();
-      } else {
-        setErrorAgendar(data.error || 'No se pudo agendar la cita. Verifica el horario.');
+        if (res.ok) {
+          reservado = true;
+        } else {
+          setErrorAgendar(data.error || 'No se pudo agendar la cita. Verifica el horario.');
+          setGuardandoCita(false);
+          return;
+        }
+      } catch (errNet) {
+        console.warn('API /api/spa/reservar offline o sin conexión, usando Supabase directo:', errNet);
       }
+
+      if (!reservado) {
+        // Fallback directo en Supabase
+        let cleanPhone = String(agendarTelefono.trim()).replace(/\D/g, '');
+        if (cleanPhone.length === 10 && cleanPhone.startsWith('3')) {
+          cleanPhone = `57${cleanPhone}`;
+        }
+
+        let clienteId: string | null = null;
+        const sinPais = cleanPhone.replace(/^57/, '');
+        const { data: clientesExistentes } = await supabase
+          .from('clientes')
+          .select('id, nombre')
+          .or(`telefono_wa.eq.${cleanPhone},telefono_wa.eq.${sinPais}`)
+          .order('creado_en', { ascending: true })
+          .limit(1);
+
+        const clienteExistente = clientesExistentes?.[0];
+        if (clienteExistente) {
+          clienteId = clienteExistente.id;
+          // Si el nombre ingresado por la administradora/especialista fue actualizado, sincronizar en la BD
+          if (agendarNombre.trim() && agendarNombre.trim() !== clienteExistente.nombre) {
+            await supabase
+              .from('clientes')
+              .update({ nombre: agendarNombre.trim() })
+              .eq('id', clienteId);
+          }
+        } else {
+          const { data: clienteCreado } = await supabase
+            .from('clientes')
+            .insert({ telefono_wa: cleanPhone, nombre: agendarNombre.trim() })
+            .select('id')
+            .single();
+          if (clienteCreado) clienteId = clienteCreado.id;
+        }
+
+        const dInicio = new Date(`${agendarFecha}T${agendarHora}:00-05:00`);
+        const dFin = new Date(dInicio.getTime() + (Number(duracionTotalAdmin) || 60) * 60 * 1000);
+        const autor = perfilActual ? (perfilActual.alias || perfilActual.nombre) : 'Personal';
+        const canchaDestinoId = agendarManicuristaId || canchas[0]?.id;
+        const notasBase = `💅 Servicio: ${nombreServiciosAdmin} | Duración: ${duracionTotalAdmin} min | Clienta: ${agendarNombre.trim()} | Agendado en cabina por: ${autor}${(dInicio.getTime() - Date.now() >= 24 * 60 * 60 * 1000 && agendarFecha !== hoyStr) ? ' [POR_CONFIRMAR_CLIENTA]' : ''}`;
+
+        const persistenciaFallback = canchaDestinoId
+          ? calcularPersistenciaTraslapeFallback({
+              idReserva: '__nueva_fallback__',
+              canchaId: canchaDestinoId,
+              dInicio,
+              dFin,
+              notasActuales: notasBase,
+              todasReservas: reservas,
+            })
+          : null;
+
+        if (canchaDestinoId && !persistenciaFallback) {
+          setErrorAgendar('No queda espacio disponible para ubicar este traslape sin afectar otra cita.');
+          setGuardandoCita(false);
+          return;
+        }
+
+        const { error: sbErr } = await supabase.from('reservas').insert({
+          cancha_id: canchaDestinoId,
+          cliente_id: clienteId,
+          fecha_inicio: persistenciaFallback ? persistenciaFallback.dbFechaInicio : dInicio.toISOString(),
+          fecha_fin: persistenciaFallback ? persistenciaFallback.dbFechaFin : dFin.toISOString(),
+          valor_total: precioTotalAdmin,
+          valor_anticipo_requerido: 0,
+          estado: 'confirmada',
+          notas: persistenciaFallback ? persistenciaFallback.notasFinal : notasBase,
+        });
+
+        if (sbErr) {
+          if (sbErr.code === '23P01') {
+            setErrorAgendar('Este horario ya está ocupado por otra cita o bloqueo.');
+            setGuardandoCita(false);
+            return;
+          }
+          throw sbErr;
+        }
+      }
+
+      setModalAgendarAbierto(false);
+      await cargarReservas();
     } catch (err: any) {
-      setErrorAgendar('Error de conexión al agendar cita: ' + err.message);
+      setErrorAgendar('Error al agendar cita: ' + (err.message || 'Error desconocido'));
     } finally {
       setGuardandoCita(false);
     }
@@ -1839,7 +3413,7 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
       try {
         const res = await fetch('/api/bloqueos', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: obtenerHeadersStaff({ 'Content-Type': 'application/json' }),
           body: JSON.stringify({
             cancha_ids: targetCanchasIds,
             fecha: bloquearFecha,
@@ -1865,10 +3439,40 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
 
       // 2. Si la API no respondió exitosamente, fallback directo a Supabase
       if (!apiSuccess) {
+        const durPaso = 60;
+        const minutos = Array.from(new Set(bloquearHorasSeleccionadas))
+          .map((h) => {
+            const [hh, mm] = h.split(':').map(Number);
+            return (isNaN(hh) ? 0 : hh) * 60 + (isNaN(mm) ? 0 : mm);
+          })
+          .sort((a, b) => a - b);
+
+        const rangos: { hInicio: string; hFin: string }[] = [];
+        if (minutos.length > 0) {
+          let actualInicio = minutos[0];
+          let actualFin = minutos[0] + durPaso;
+
+          for (let i = 1; i < minutos.length; i++) {
+            const m = minutos[i];
+            if (m === actualFin) {
+              actualFin = m + durPaso;
+            } else {
+              const hI = `${String(Math.floor(actualInicio / 60)).padStart(2, '0')}:${String(actualInicio % 60).padStart(2, '0')}`;
+              const hF = `${String(Math.floor(actualFin / 60)).padStart(2, '0')}:${String(actualFin % 60).padStart(2, '0')}`;
+              rangos.push({ hInicio: hI, hFin: hF });
+              actualInicio = m;
+              actualFin = m + durPaso;
+            }
+          }
+          const hI = `${String(Math.floor(actualInicio / 60)).padStart(2, '0')}:${String(actualInicio % 60).padStart(2, '0')}`;
+          const hF = `${String(Math.floor(actualFin / 60)).padStart(2, '0')}:${String(actualFin % 60).padStart(2, '0')}`;
+          rangos.push({ hInicio: hI, hFin: hF });
+        }
+
         const registros: any[] = [];
-        for (const h of bloquearHorasSeleccionadas) {
-          const dInicio = new Date(`${bloquearFecha}T${h}:00-05:00`);
-          const dFin = new Date(dInicio.getTime() + 60 * 60 * 1000);
+        for (const r of rangos) {
+          const dInicio = new Date(`${bloquearFecha}T${r.hInicio}:00-05:00`);
+          const dFin = new Date(`${bloquearFecha}T${r.hFin}:00-05:00`);
           for (const cid of targetCanchasIds) {
             registros.push({
               cancha_id: cid,
@@ -1878,7 +3482,7 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
               estado: 'bloqueada',
               valor_total: 0,
               valor_anticipo_requerido: 0,
-              notas: `🔒 BLOQUEO: ${motivoFinal} | Hora: ${h} | Por: ${autor}`,
+              notas: `🔒 BLOQUEO: ${motivoFinal} | Horario: ${r.hInicio} - ${r.hFin} | Por: ${autor}`,
             });
           }
         }
@@ -1908,10 +3512,16 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
     try {
       let borrado = false;
       try {
-        const res = await fetch(`/api/bloqueos/${reservaId}`, { method: 'DELETE' });
+        const res = await fetch(`/api/bloqueos/${reservaId}`, {
+          method: 'DELETE',
+          headers: obtenerHeadersStaff(),
+        });
         if (res.ok) borrado = true;
         else {
-          const res2 = await fetch(`/api/reservas/${reservaId}`, { method: 'DELETE' });
+          const res2 = await fetch(`/api/reservas/${reservaId}`, {
+            method: 'DELETE',
+            headers: obtenerHeadersStaff(),
+          });
           if (res2.ok) borrado = true;
         }
       } catch (errApi) {
@@ -1929,13 +3539,17 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
     }
   };
 
-  // Filtrado de reservas por fecha seleccionada
+  // Filtrado de reservas por fecha seleccionada (ordenadas cronológicamente de forma ascendente: de más temprano a más tarde)
   const reservasDelDia = useMemo(() => {
-    return reservas.filter((r) => {
-      if (!r.fecha_inicio) return false;
-      const fechaCita = parsearFechaBogotaIso(r.fecha_inicio);
-      return fechaCita === fechaSeleccionada;
-    });
+    return reservas
+      .filter((r) => {
+        if (!r.fecha_inicio) return false;
+        const fechaCita = new Date(r.fecha_inicio).toLocaleDateString('en-CA', {
+          timeZone: 'America/Bogota',
+        });
+        return fechaCita === fechaSeleccionada;
+      })
+      .sort((a, b) => new Date(a.fecha_inicio).getTime() - new Date(b.fecha_inicio).getTime());
   }, [reservas, fechaSeleccionada]);
 
   // Citas reales vs Bloqueos del día
@@ -1947,15 +3561,19 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
     return reservasDelDia.filter((r) => r.estado === 'bloqueada');
   }, [reservasDelDia]);
 
-  // Reservas de toda la semana activa
+  // Reservas de toda la semana activa (ordenadas cronológicamente de forma ascendente)
   const reservasDeLaSemana = useMemo(() => {
     if (diasDeLaSemana.length === 0) return [];
     const fechasSet = new Set(diasDeLaSemana.map((d) => d.fechaIso));
-    return reservas.filter((r) => {
-      if (!r.fecha_inicio) return false;
-      const fechaCita = parsearFechaBogotaIso(r.fecha_inicio);
-      return fechasSet.has(fechaCita);
-    });
+    return reservas
+      .filter((r) => {
+        if (!r.fecha_inicio) return false;
+        const fechaCita = new Date(r.fecha_inicio).toLocaleDateString('en-CA', {
+          timeZone: 'America/Bogota',
+        });
+        return fechasSet.has(fechaCita);
+      })
+      .sort((a, b) => new Date(a.fecha_inicio).getTime() - new Date(b.fecha_inicio).getTime());
   }, [reservas, diasDeLaSemana]);
 
   const citasClientesDeLaSemana = useMemo(() => {
@@ -1971,7 +3589,9 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
     return reservas.filter((r) => {
       if (!r.fecha_inicio) return false;
       if (r.estado === 'bloqueada') return false;
-      const fechaCita = parsearFechaBogotaIso(r.fecha_inicio);
+      const fechaCita = new Date(r.fecha_inicio).toLocaleDateString('en-CA', {
+        timeZone: 'America/Bogota',
+      }); // formato 'YYYY-MM-DD'
       if (modoMetricas === 'dia') {
         return fechaCita === fechaSeleccionada;
       } else if (modoMetricas === 'semana') {
@@ -1998,16 +3618,17 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
     const extraerServiciosDeCita = (r: Reserva): Servicio[] => {
       if (servicios.length === 0) return [];
       const notas = r.notas || '';
+      const fechaCitaIso = obtenerFechaBogotaIso(r.fecha_inicio);
       const matchSvc = notas.match(/Servicio:\s*([^|[\n]+)/i);
 
       if (matchSvc && matchSvc[1]) {
         const partes = matchSvc[1]
           .split('+')
-          .map((p) => normalizarTexto(p))
+          .map((p) => normalizarNombreServicioTarifa(p))
           .filter(Boolean);
         const encontrados: Servicio[] = [];
         for (const parte of partes) {
-          let svc = servicios.find((s) => normalizarTexto(s.nombre) === parte);
+          let svc = servicios.find((s) => normalizarNombreServicioTarifa(s.nombre) === parte);
           if (!svc) {
             svc = serviciosPorLongitud.find((s) => parte.includes(normalizarTexto(s.nombre)));
           }
@@ -2028,9 +3649,15 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
 
       const monto = Number(r.valor_total || 0);
       if (monto > 0) {
-        const svcPorPrecio = servicios.find((s) => s.precio === monto);
+        const svcPorPrecio = servicios.find(
+          (s) => obtenerPrecioServicioParaFecha(s, fechaCitaIso) === monto || s.precio === monto
+        );
         if (svcPorPrecio) return [svcPorPrecio];
-        const svcMasCercano = [...servicios].sort((a, b) => Math.abs(a.precio - monto) - Math.abs(b.precio - monto))[0];
+        const svcMasCercano = [...servicios].sort(
+          (a, b) =>
+            Math.abs(obtenerPrecioServicioParaFecha(a, fechaCitaIso) - monto) -
+            Math.abs(obtenerPrecioServicioParaFecha(b, fechaCitaIso) - monto)
+        )[0];
         if (svcMasCercano) return [svcMasCercano];
       }
 
@@ -2040,8 +3667,9 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
     const obtenerValorReserva = (r: Reserva): number => {
       const monto = Number(r.valor_total || 0);
       if (monto > 0) return monto;
+      const fechaCitaIso = obtenerFechaBogotaIso(r.fecha_inicio);
       const svcs = extraerServiciosDeCita(r);
-      return svcs.reduce((sum, s) => sum + Number(s.precio || 0), 0);
+      return svcs.reduce((sum, s) => sum + obtenerPrecioServicioParaFecha(s, fechaCitaIso), 0);
     };
 
     const lista = reservasFiltradasMetricas;
@@ -2097,17 +3725,22 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
           item.ingresos += valorCita;
         }
       } else if (svcsCita.length > 1) {
-        const sumaCatalogo = svcsCita.reduce((acc, s) => acc + Number(s.precio || 0), 0);
+        const fechaCitaIso = obtenerFechaBogotaIso(r.fecha_inicio);
+        const sumaCatalogo = svcsCita.reduce(
+          (acc, s) => acc + obtenerPrecioServicioParaFecha(s, fechaCitaIso),
+          0
+        );
         let acumulado = 0;
         svcsCita.forEach((svc, idx) => {
           const item = mapaServicios.get(svc.id);
           if (item) {
             item.cantidad += 1;
+            const precioSvc = obtenerPrecioServicioParaFecha(svc, fechaCitaIso);
             const aporte =
               idx === svcsCita.length - 1
                 ? Math.max(0, valorCita - acumulado)
                 : sumaCatalogo > 0
-                ? Math.round((svc.precio / sumaCatalogo) * valorCita)
+                ? Math.round((precioSvc / sumaCatalogo) * valorCita)
                 : Math.round(valorCita / svcsCita.length);
             acumulado += aporte;
             item.ingresos += aporte;
@@ -2156,7 +3789,7 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
   }, [reservasFiltradasMetricas, canchas, servicios]);
 
   // ============================================================================
-  // VISTA 1: PANTALLA DE LOGIN CON 1 ADMINISTRADORA Y 4 ESPECIALISTAS
+  // VISTA 1: PANTALLA DE LOGIN CON LOS 4 PERFILES
   // ============================================================================
   if (!perfilActual) {
     return (
@@ -2170,7 +3803,7 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
           <div className="space-y-3">
             <div className="w-24 h-24 mx-auto rounded-full bg-white p-2 shadow-lg border-2 border-[#C5D6BE] flex items-center justify-center overflow-hidden">
               <img
-                src="/opalo-nails-logo.png"
+                src="/logo-opalo.jpg"
                 alt="Ópalo Nails Spa Logo"
                 className="w-full h-full object-contain"
                 onError={(e) => {
@@ -2186,12 +3819,12 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
                 Ópalo <span className="italic text-[#2E5A44]">Nails Spa</span>
               </h1>
               <p className="text-xs sm:text-sm text-[#5A6B60] max-w-md mx-auto mt-1">
-                Selecciona tu perfil de especialista o administración para ver tu agenda de turnos.
+                Selecciona tu perfil de manicurista o administración para ver tu agenda de turnos.
               </p>
             </div>
           </div>
 
-          {/* Tarjetas de Selección: 1 Administradora + 4 Especialistas */}
+          {/* Tarjetas de Selección de los 4 Perfiles */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 text-left">
             {perfilesConIds.map((p) => {
               const esPAdmin = p.rol === 'admin';
@@ -2203,7 +3836,7 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
                   onClick={() => handleIniciarSesion(p)}
                   className={`bg-white rounded-2xl p-4 border transition-all cursor-pointer shadow-xs hover:shadow-md flex flex-col justify-between ${
                     esPAdmin
-                      ? 'sm:col-span-2 border-[#2E5A44]/50 hover:border-[#2E5A44] bg-gradient-to-br from-white via-[#F5F8F4] to-[#E8F0E5]/60 ring-1 ring-[#2E5A44]/20'
+                      ? 'border-[#2E5A44]/40 hover:border-[#2E5A44] bg-gradient-to-br from-white to-[#F5F8F4]'
                       : 'border-[#C5D6BE] hover:border-[#C5A059]'
                   }`}
                 >
@@ -2217,7 +3850,7 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
                         )}
                       </div>
                       <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${p.colorBadge}`}>
-                        {esPAdmin ? 'Administradora' : 'Especialista'}
+                        {esPAdmin ? 'Administradora' : 'Manicurista'}
                       </span>
                     </div>
 
@@ -2233,25 +3866,17 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
 
                   <div className="pt-3 border-t border-[#E8F0E5] mt-3 flex items-center justify-between text-xs">
                     <span className="text-[11px] font-semibold text-[#2E5A44]">Ingresar perfil →</span>
-                    <span className="text-[10px] text-[#5A6B60] opacity-75">PIN: {p.pin}</span>
+                    <span className="text-[10px] text-[#5A6B60] opacity-75">PIN protegido</span>
                   </div>
                 </motion.div>
               );
             })}
           </div>
 
-          {/* Botón Volver a la web pública (solo si está disponible) */}
-          {onIrAWebReservas && (
-            <div className="pt-2">
-              <button
-                onClick={onIrAWebReservas}
-                className="inline-flex items-center gap-1.5 text-xs text-[#5A6B60] hover:text-[#2E5A44] font-medium transition cursor-pointer"
-              >
-                <IconArrowLeft className="w-3.5 h-3.5" />
-                <span>Volver a la página web de reservas públicas</span>
-              </button>
-            </div>
-          )}
+          {/* Botón Volver a la web pública */}
+          <div className="pt-2">
+            {onIrAWebReservas && (<button onClick={onIrAWebReservas} className="text-xs text-[#5A6B60] hover:text-[#2E5A44] underline cursor-pointer">← Volver</button>)}
+          </div>
         </motion.div>
 
         {/* Modal PIN de Ingreso */}
@@ -2281,25 +3906,43 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
                     </div>
                   </div>
                   <button
-                    onClick={() => setModalPinPerfil(null)}
+                    onClick={() => {
+                      setModalPinPerfil(null);
+                      setPinIngresado('');
+                      setErrorPin(null);
+                    }}
                     className="p-1 rounded-full text-[#5A6B60] hover:text-[#1C2922] cursor-pointer"
                   >
                     <IconX className="w-4 h-4" />
                   </button>
                 </div>
 
-                <form onSubmit={handleConfirmarPin} className="space-y-3">
+                <form onSubmit={handleConfirmarPin} autoComplete="off" noValidate className="space-y-3">
                   <div>
-                    <label className="text-[11px] font-bold text-[#5A6B60] block mb-1">
-                      PIN de Acceso (Predeterminado: 1234)
+                    <label htmlFor={`opalo_spa_auth_pin_${modalPinPerfil.id}`} className="text-[11px] font-bold text-[#5A6B60] block mb-1">
+                      Contraseña de Acceso
                     </label>
                     <div className="relative">
                       <IconLock className="w-4 h-4 text-[#C5A059] absolute left-3 top-1/2 -translate-y-1/2" />
                       <input
-                        type="password"
+                        id={`opalo_spa_auth_pin_${modalPinPerfil.id}`}
+                        name={`opalo_spa_auth_pin_${modalPinPerfil.id}`}
+                        type="text"
+                        style={{
+                          WebkitTextSecurity: 'disc',
+                          textSecurity: 'disc',
+                        } as React.CSSProperties}
+                        autoComplete="off"
+                        autoCorrect="off"
+                        autoCapitalize="off"
+                        spellCheck={false}
+                        data-lpignore="true"
+                        data-1p-ignore="true"
+                        data-bwignore="true"
+                        data-form-type="other"
                         value={pinIngresado}
                         onChange={(e) => setPinIngresado(e.target.value)}
-                        placeholder="1234"
+                        placeholder="••••••••"
                         className="w-full pl-9 pr-3 py-2.5 bg-[#F5F8F4] border border-[#C5D6BE] rounded-xl text-sm font-mono tracking-widest text-center text-[#1C2922] focus:outline-none focus:border-[#2E5A44]"
                         autoFocus
                       />
@@ -2315,7 +3958,11 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
                   <div className="flex gap-2 pt-1">
                     <button
                       type="button"
-                      onClick={() => setModalPinPerfil(null)}
+                      onClick={() => {
+                        setModalPinPerfil(null);
+                        setPinIngresado('');
+                        setErrorPin(null);
+                      }}
                       className="flex-1 py-2.5 bg-slate-100 hover:bg-slate-200 text-[#5A6B60] text-xs font-semibold rounded-xl transition cursor-pointer"
                     >
                       Cancelar
@@ -2350,18 +3997,15 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
     const fechaActualTimeline = fechaParam || fechaSeleccionada;
     const fechaTextoTimeline = fechaLegibleParam || fechaLegible;
     const esHoy = fechaActualTimeline === hoyStr;
-    const horaActualNum = ahora.getHours();
-    const minutosActuales = ahora.getMinutes();
-    const horaAperturaNum = parseInt((configAnticipo.horaApertura || '08:00').split(':')[0], 10) || 8;
-    const horaCierreNum = parseInt((configAnticipo.horaCierre || '19:00').split(':')[0], 10) || 19;
+    const [horaActualNum, minutosActuales] = obtenerHoraMinutosBogota(ahora.toISOString())
+      .split(':')
+      .map((n) => parseInt(n, 10));
+    const horaAperturaNum = horaBaseTimeline;
+    const horaCierreNum = horaMaxTimeline;
     const estaEnHorario = horaActualNum >= horaAperturaNum && horaActualNum <= horaCierreNum;
     const minutosDesdeApertura = (horaActualNum - horaAperturaNum) * 60 + minutosActuales;
     const posicionYLinea = (minutosDesdeApertura / 60) * ALTURA_HORA_PX;
-    const horaMinutosActualStr = ahora.toLocaleTimeString('es-CO', {
-      hour: 'numeric',
-      minute: '2-digit',
-      hour12: false,
-    });
+    const horaMinutosActualStr = formatearHora12(obtenerHoraMinutosBogota(ahora.toISOString()));
 
     const ALTURA_TOTAL_TIMELINE = horasTimeline.length * ALTURA_HORA_PX;
     const citasVisibles = citasManicurista.filter((r) => r.estado !== 'cancelada');
@@ -2388,7 +4032,7 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
 
           <div className="flex items-center gap-2">
             <span className="text-[11px] text-[#5A6B60] hidden sm:inline">
-              Horario: {configAnticipo.horaApertura || '08:00'} a {configAnticipo.horaCierre || '19:00'}
+              Horario: {formatearHora12(configAnticipo.horaApertura || '08:00')} a {formatearHora12(configAnticipo.horaCierre || '19:00')}
             </span>
             {esHoy && estaEnHorario && (
               <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-red-50 text-red-600 border border-red-200 shadow-2xs">
@@ -2400,7 +4044,7 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
         </div>
 
         {/* Grilla de Tiempo Continua y Fiel a los Minutos */}
-        <div className="relative p-2.5 sm:p-6 overflow-x-auto">
+        <div ref={scrollDiarioRef} className="relative p-2.5 sm:p-6 overflow-x-auto">
           <div className="min-w-full sm:min-w-[600px] relative">
             <div className="flex relative" style={{ height: `${ALTURA_TOTAL_TIMELINE}px` }}>
               {/* Columna de Horas a la izquierda */}
@@ -2419,7 +4063,7 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
               </div>
 
               {/* Lienzo del Timeline a la derecha */}
-              <div className="flex-1 relative border-l border-[#C5D6BE]/60">
+              <div ref={lienzoTimelineDiarioRef} className="flex-1 relative border-l border-[#C5D6BE]/60">
                 {/* FRONTAL: Línea roja de la hora actual en tiempo real */}
                 {esHoy && estaEnHorario && (
                   <div
@@ -2435,25 +4079,32 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
                   </div>
                 )}
 
-                {/* Filas de fondo con guías horarias completas y de media hora */}
-                <div className="absolute inset-0 flex flex-col pointer-events-none">
+                {/* Filas de fondo con guías horarias completas y de media hora clicables para agendar */}
+                <div className="absolute inset-0 flex flex-col">
                   {horasTimeline.map((h) => {
-                    const hStr = `${String(h).padStart(2, '0')}:00`;
-                    const horaSlotMs = new Date(`${fechaActualTimeline}T${hStr}:00-05:00`).getTime();
-                    const esHoraPasadaTimeline = fechaActualTimeline < hoyStr || (esHoy && horaSlotMs <= ahoraMs);
+                    const hStr00 = `${String(h).padStart(2, '0')}:00`;
+                    const cierreStr = (configAnticipo.horaCierre || '19:00').slice(0, 5);
+                    const horaCierreMs = new Date(`${fechaActualTimeline}T${cierreStr}:00-05:00`).getTime();
+                    const slot00Ms = new Date(`${fechaActualTimeline}T${hStr00}:00-05:00`).getTime();
+                    const esHoraPasadaTimeline = fechaActualTimeline < hoyStr || (esHoy && slot00Ms <= ahoraMs);
+
                     return (
                       <div
                         key={h}
-                        className="relative group transition border-b border-[#C5D6BE]/60 hover:bg-[#F5F8F4]/30"
+                        className="relative group border-b border-[#C5D6BE]/60 flex flex-col"
                         style={{ height: `${ALTURA_HORA_PX}px` }}
                       >
-                        <div className="absolute left-0 right-0 top-1/2 border-b border-dashed border-[#C5D6BE]/35 pointer-events-none" />
+                        {renderSubFranjas30Min(h, fechaActualTimeline, canchaId, esHoy, ahoraMs, 'diaria')}
 
                         {/* Botones de acción rápida al pasar el cursor */}
                         <div className="absolute right-3 top-2 flex items-center gap-1.5 opacity-0 group-hover:opacity-100 transition z-10 pointer-events-auto">
-                          {canchaId && !esHoraPasadaTimeline && (
+                          {canchaId && !esHoraPasadaTimeline && slot00Ms < horaCierreMs && (
                             <button
-                              onClick={() => abrirModalBloquear(canchaId, hStr, fechaActualTimeline)}
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                abrirModalBloquear(canchaId, hStr00, fechaActualTimeline);
+                              }}
                               className="px-2 py-0.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 text-[10px] font-bold hover:bg-amber-100 cursor-pointer shadow-2xs active:scale-95 flex items-center gap-1"
                               title="Bloquear este horario"
                             >
@@ -2461,9 +4112,13 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
                               <span>Bloquear</span>
                             </button>
                           )}
-                          {puedeAgendar && !esHoraPasadaTimeline && (
+                          {puedeAgendar && !esHoraPasadaTimeline && slot00Ms < horaCierreMs && (
                             <button
-                              onClick={() => abrirModalAgendar(canchaId || undefined, hStr, fechaActualTimeline)}
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                abrirModalAgendar(canchaId || undefined, hStr00, fechaActualTimeline);
+                              }}
                               className="px-2 py-0.5 rounded-lg bg-white border border-[#C5D6BE] text-[#2E5A44] text-[10px] font-bold hover:bg-[#E8F0E5] cursor-pointer shadow-2xs active:scale-95 flex items-center gap-1"
                             >
                               <IconPlus className="w-3 h-3" />
@@ -2486,12 +4141,15 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
                     const { motivo: motivoBloqueo, por: bloqueadoPor } = obtenerDetalleBloqueo(cita);
                     const nombreClienta = obtenerNombreClienta(cita);
                     const servicioNombre = obtenerServicioCita(cita);
-                    const telLimpio = String(cita.clientes?.telefono_wa || '').replace(/\D/g, '');
+                    const rawTelLimpio = String(cita.clientes?.telefono_wa || '').replace(/\D/g, '');
+                    const telLimpio = rawTelLimpio.length >= 10 && rawTelLimpio.length < 14 ? rawTelLimpio : '';
                     const puedeDesbloquear = esAdmin || (perfilActual?.canchaId === cita.cancha_id);
 
-                    const inicioMs = new Date(normalizarIsoBogota(cita.fecha_inicio)).getTime();
-                    const finMs = cita.fecha_fin ? new Date(normalizarIsoBogota(cita.fecha_fin)).getTime() : inicioMs + 45 * 60000;
+                    const inicioMs = new Date(cita.fecha_inicio).getTime();
+                    const finMs = cita.fecha_fin ? new Date(cita.fecha_fin).getTime() : inicioMs + 45 * 60000;
                     const estaEnAtencion = esHoy && !esBloqueada && cita.estado !== 'completada' && cita.estado !== 'cancelada' && ahoraMs >= inicioMs && ahoraMs < finMs;
+                    const esMovible = !esBloqueada && cita.estado !== 'completada' && cita.estado !== 'cancelada' && finMs > ahoraMs;
+                    const esCitaArrastrada = dragCitaSemanal?.modo === 'diaria' && dragCitaSemanal?.cita.id === cita.id;
 
                     const leftPercent = (colIndex / totalCols) * 100;
                     const widthPercent = (1 / totalCols) * 100;
@@ -2499,6 +4157,11 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
                     return (
                       <div
                         key={cita.id}
+                        onClick={(e) => e.stopPropagation()}
+                        onPointerDown={(e) => iniciarHoldCitaSemanal(cita, 0, fechaActualTimeline, pos, e, 'diaria')}
+                        onContextMenu={(e) => {
+                          if (esMovible) e.preventDefault();
+                        }}
                         onMouseEnter={(e) => abrirPopoverCita(cita, e)}
                         onMouseLeave={cerrarPopoverCita}
                         style={{
@@ -2506,20 +4169,30 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
                           height: `${height}px`,
                           left: `calc(${leftPercent}% + 4px)`,
                           width: `calc(${widthPercent}% - 8px)`,
+                          WebkitTouchCallout: 'none',
                         }}
-                        className={`absolute z-20 pointer-events-auto rounded-2xl border transition-all shadow-xs hover:shadow-md flex flex-col justify-between overflow-hidden p-2.5 sm:p-3 cursor-pointer ${
-                          esBloqueada
-                            ? 'bg-gradient-to-r from-amber-50 to-orange-50/80 border-amber-300 shadow-amber-100/50'
-                            : estaEnAtencion
-                            ? 'bg-rose-50/90 border-[#2E5A44] ring-2 ring-[#2E5A44]/20 shadow-[#2E5A44]/10'
-                            : cita.estado === 'pendiente_anticipo' || cita.estado === 'pendiente_pago'
-                            ? 'bg-amber-50/80 border-amber-300 shadow-amber-100/40 text-amber-950'
-                            : cita.estado === 'completada'
-                            ? 'bg-emerald-50/80 border-emerald-300'
-                            : cita.estado === 'cancelada'
-                            ? 'bg-slate-50 border-slate-200 opacity-60'
-                            : 'bg-white border-[#C5D6BE] hover:border-[#2E5A44]'
+                        className={`absolute z-20 pointer-events-auto rounded-2xl border transition-all flex flex-col justify-between overflow-hidden p-2.5 sm:p-3 select-none ${
+                          esCitaArrastrada
+                            ? 'border-2 border-dashed border-[#2E5A44]/45 bg-[#F5F8F4]/70 opacity-60 shadow-none pointer-events-none'
+                            : `shadow-xs hover:shadow-md ${esMovible ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer'} ${
+                                esBloqueada
+                                  ? 'bg-gradient-to-r from-amber-50 to-orange-50/80 border-amber-300 shadow-amber-100/50'
+                                  : estaEnAtencion
+                                  ? 'bg-rose-50/90 border-[#2E5A44] ring-2 ring-[#2E5A44]/20 shadow-[#2E5A44]/10'
+                                  : cita.estado === 'pendiente_anticipo' || cita.estado === 'pendiente_pago'
+                                  ? 'bg-amber-50/80 border-amber-300 shadow-amber-100/40 text-amber-950'
+                                  : cita.estado === 'completada'
+                                  ? 'bg-emerald-50/80 border-emerald-300'
+                                  : cita.estado === 'cancelada'
+                                  ? 'bg-slate-50 border-slate-200 opacity-60'
+                                  : 'bg-white border-[#C5D6BE] hover:border-[#2E5A44]'
+                              }`
                         }`}
+                        title={
+                          esMovible
+                            ? 'Clic corto: ver detalles · Mantén presionado: mover horario o traslapar parcialmente'
+                            : 'Clic para ver todos los detalles de esta cita'
+                        }
                       >
                         {/* Cabecera de la Cita */}
                         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -2536,7 +4209,7 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
                               ) : (
                                 <IconClock className="w-3.5 h-3.5 text-[#C5A059]" />
                               )}
-                              <span>{horaInicio}{horaFin ? ` - ${horaFin}` : ''}</span>
+                              <span>{formatearRangoHoras12(horaInicio, horaFin)}</span>
                             </div>
 
                             <div className="min-w-0 flex items-center gap-1.5 truncate">
@@ -2613,7 +4286,7 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
                                       <a
                                         href={`https://wa.me/${telLimpio}?text=Hola%20${encodeURIComponent(
                                           nombreClienta
-                                        )},%20te%20saludamos%20de%20%C3%93palo%20Nails%20Spa%20respecto%20al%20abono%20de%20tu%20cita%20de%20las%20${horaInicio}.`}
+                                        )},%20te%20saludamos%20de%20JL%20M%C3%ADmate%20Nails%20respecto%20al%20abono%20de%20tu%20cita%20de%20las%20${formatearHora12(horaInicio)}.`}
                                         target="_blank"
                                         rel="noreferrer"
                                         onClick={(ev) => ev.stopPropagation()}
@@ -2666,14 +4339,14 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
                                       : 'bg-[#E8F0E5] text-[#2E5A44] border-[#C5D6BE]'
                                   }`}
                                 >
-                                  {cita.estado.toUpperCase()}
+                                  {esPorConfirmar(cita) ? 'POR CONFIRMAR' : cita.estado.toUpperCase()}
                                 </span>
 
                                 {telLimpio && (
                                   <a
                                     href={`https://wa.me/${telLimpio}?text=Hola%20${encodeURIComponent(
                                       nombreClienta
-                                    )},%20te%20saludamos%20de%20%C3%93palo%20Nails%20Spa%20respecto%20a%20tu%20cita%20de%20las%20${horaInicio}.`}
+                                    )},%20te%20saludamos%20de%20JL%20M%C3%ADmate%20Nails%20respecto%20a%20tu%20cita%20de%20las%20${formatearHora12(horaInicio)}.`}
                                     target="_blank"
                                     rel="noreferrer"
                                     onClick={(ev) => ev.stopPropagation()}
@@ -2750,6 +4423,99 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
                     );
                   })}
                 </div>
+
+                {/* Previsualización magnética y bloque flotante durante el arrastre en vista diaria */}
+                {dragCitaSemanal &&
+                  dragCitaSemanal.modo === 'diaria' &&
+                  dragCitaSemanal.targetFechaIso === fechaActualTimeline &&
+                  (!canchaId || canchaId === 'todas' || canchaId === dragCitaSemanal.cita.cancha_id) &&
+                  (() => {
+                    const dragHoraIni = formatearMinutosAHHMM(horaAperturaNum, dragCitaSemanal.targetMinInicio);
+                    const dragHoraFin = formatearMinutosAHHMM(
+                      horaAperturaNum,
+                      dragCitaSemanal.targetMinInicio + dragCitaSemanal.duracionMinutos
+                    );
+                    const dragNombre = obtenerNombreClienta(dragCitaSemanal.cita);
+                    const dragServicio = obtenerServicioCita(dragCitaSemanal.cita);
+
+                    return (
+                      <>
+                        {/* Recuadro guía magnético (posición exacta donde encajará al soltar) */}
+                        <div
+                          style={{
+                            top: `${dragCitaSemanal.snappedTopPx}px`,
+                            height: `${dragCitaSemanal.alturaPx}px`,
+                            left: '4px',
+                            width: 'calc(100% - 8px)',
+                            transition: 'top 90ms ease-out',
+                          }}
+                          className={`absolute z-30 pointer-events-none rounded-2xl border-2 border-dashed flex items-center justify-center p-2 text-center ${
+                            dragCitaSemanal.esValido
+                              ? dragCitaSemanal.esTraslapeParcial
+                                ? 'border-violet-500 bg-violet-50/75 text-violet-900 shadow-sm'
+                                : 'border-emerald-500 bg-emerald-50/75 text-emerald-800 shadow-sm'
+                              : 'border-rose-500 bg-rose-50/80 text-rose-700 shadow-sm'
+                          }`}
+                        >
+                          <span className="text-xs font-extrabold font-mono px-2.5 py-1 rounded-xl bg-white/95 shadow-2xs truncate">
+                            {dragCitaSemanal.esValido
+                              ? dragCitaSemanal.esTraslapeParcial
+                                ? `✓ Traslape parcial: ${formatearHora12(dragHoraIni)} - ${formatearHora12(dragHoraFin)}`
+                                : `✓ ${formatearHora12(dragHoraIni)} - ${formatearHora12(dragHoraFin)}`
+                              : `⚠ ${dragCitaSemanal.motivoInvalido || 'No disponible'}`}
+                          </span>
+                        </div>
+
+                        {/* Bloque flotante con movimiento continuo */}
+                        <div
+                          style={{
+                            top: `${dragCitaSemanal.rawTopPx}px`,
+                            height: `${dragCitaSemanal.alturaPx}px`,
+                            left: '4px',
+                            width: 'calc(100% - 8px)',
+                          }}
+                          className={`absolute z-40 pointer-events-none rounded-2xl border-2 p-2.5 sm:p-3 shadow-2xl scale-[1.01] flex flex-col justify-between overflow-hidden ring-4 backdrop-blur-xs select-none ${
+                            dragCitaSemanal.esValido
+                              ? dragCitaSemanal.esTraslapeParcial
+                                ? 'bg-white/95 border-violet-600 ring-violet-400/35 text-[#1C2922]'
+                                : 'bg-white/95 border-[#2E5A44] ring-emerald-400/35 text-[#1C2922]'
+                              : 'bg-rose-50/95 border-rose-500 ring-rose-400/35 text-rose-950'
+                          }`}
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2 leading-none">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <div className="px-2 py-0.5 rounded-lg border bg-[#F5F8F4] border-[#C5D6BE] text-[#2E5A44] font-mono font-bold text-xs flex items-center gap-1 shrink-0">
+                                <IconClock className="w-3.5 h-3.5 text-[#C5A059]" />
+                                <span>{formatearRangoHoras12(dragHoraIni, dragHoraFin)}</span>
+                              </div>
+                              <p className="font-bold text-xs sm:text-sm truncate">{dragNombre}</p>
+                            </div>
+                            <span
+                              className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full border shrink-0 ${
+                                dragCitaSemanal.esValido
+                                  ? dragCitaSemanal.esTraslapeParcial
+                                    ? 'bg-violet-100 text-violet-800 border-violet-300'
+                                    : 'bg-emerald-100 text-emerald-800 border-emerald-300'
+                                  : 'bg-rose-100 text-rose-800 border-rose-300'
+                              }`}
+                            >
+                              {dragCitaSemanal.esValido
+                                ? dragCitaSemanal.esTraslapeParcial
+                                  ? '✓ Traslape parcial'
+                                  : '✓ Libre'
+                                : dragCitaSemanal.motivoInvalido}
+                            </span>
+                          </div>
+
+                          {dragCitaSemanal.alturaPx >= 52 && (
+                            <div className="leading-none text-xs text-[#5A6B60] truncate pt-1 border-t border-[#E8F0E5]/70">
+                              <span className="truncate">💅 {dragServicio}</span>
+                            </div>
+                          )}
+                        </div>
+                      </>
+                    );
+                  })()}
               </div>
             </div>
           </div>
@@ -2779,26 +4545,33 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
     const icono =
       especialistaIdActual && especialistaIdActual !== 'todas' ? '💅' : '👑';
 
-    const horaActualNum = ahora.getHours();
-    const minutosActuales = ahora.getMinutes();
-    const horaAperturaNum = parseInt((configAnticipo.horaApertura || '08:00').split(':')[0], 10) || 8;
-    const horaCierreNum = parseInt((configAnticipo.horaCierre || '19:00').split(':')[0], 10) || 19;
+    const [horaActualNum, minutosActuales] = obtenerHoraMinutosBogota(ahora.toISOString())
+      .split(':')
+      .map((n) => parseInt(n, 10));
+    const horaAperturaNum = horaBaseTimeline;
+    const horaCierreNum = horaMaxTimeline;
     const estaEnHorario = horaActualNum >= horaAperturaNum && horaActualNum <= horaCierreNum;
     const minutosDesdeApertura = (horaActualNum - horaAperturaNum) * 60 + minutosActuales;
     const posicionYLinea = (minutosDesdeApertura / 60) * ALTURA_HORA_PX;
-    const horaMinutosActualStr = ahora.toLocaleTimeString('es-CO', {
-      hour: 'numeric',
-      minute: '2-digit',
-      hour12: false,
-    });
+    const horaMinutosActualStr = formatearHora12(obtenerHoraMinutosBogota(ahora.toISOString()));
     const esSemanaActual = diasDeLaSemana.some((d) => d.esHoy);
     const ALTURA_TOTAL_TIMELINE = horasTimeline.length * ALTURA_HORA_PX;
     const ahoraMs = ahora.getTime();
 
     return (
-      <div className="bg-white rounded-3xl border border-[#C5D6BE] shadow-xs overflow-hidden">
-        {/* Cabecera del Timeline Semanal */}
-        <div className="p-4 bg-gradient-to-r from-[#F5F8F4] to-[#E8F0E5] border-b border-[#C5D6BE] flex flex-wrap items-center justify-between gap-3">
+      <motion.div
+        key={`semana-${diasDeLaSemana[0]?.fechaIso || fechaSeleccionada}`}
+        initial={{ opacity: 0.35 }}
+        animate={{ opacity: 1 }}
+        transition={{ duration: 0.2 }}
+        className="bg-white rounded-3xl border border-[#C5D6BE] shadow-xs"
+      >
+        {/* Cabecera del Timeline Semanal (fluye naturalmente al hacer scroll hacia abajo) */}
+        <div
+          onTouchStart={handleTouchStartCabeceraSemanal}
+          onTouchEnd={handleTouchEndCabeceraSemanal}
+          className="p-3.5 sm:p-4 bg-gradient-to-r from-[#F5F8F4] to-[#E8F0E5] border-b border-[#C5D6BE] rounded-t-3xl flex flex-wrap items-center justify-between gap-2.5 sm:gap-3 touch-pan-y select-none"
+        >
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-2xl bg-white border border-[#C5D6BE] flex items-center justify-center font-bold text-base text-[#2E5A44] shadow-2xs">
               {icono}
@@ -2815,7 +4588,7 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
 
           <div className="flex items-center gap-2">
             <span className="text-[11px] text-[#5A6B60] hidden sm:inline">
-              Horario: {configAnticipo.horaApertura || '08:00'} a {configAnticipo.horaCierre || '19:00'}
+              Horario: {formatearHora12(configAnticipo.horaApertura || '08:00')} a {formatearHora12(configAnticipo.horaCierre || '19:00')}
             </span>
             {esSemanaActual && estaEnHorario && (
               <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-red-50 text-red-600 border border-red-200 shadow-2xs">
@@ -2826,30 +4599,56 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
           </div>
         </div>
 
-        {/* Grilla Semanal dividida en 7 días y con horas de apertura a cierre */}
-        <div className="relative p-4 sm:p-6 overflow-x-auto">
-          <div className="min-w-[1050px]">
-            {/* ENCABEZADOS DE LOS 7 DÍAS */}
-            <div className="flex border-b border-[#C5D6BE] pb-3 mb-1">
-              <div className="w-16 sm:w-24 pr-3 flex-shrink-0 text-right select-none">
-                <span className="text-[11px] font-extrabold text-[#2E5A44] uppercase tracking-wider">
-                  HORA
-                </span>
-              </div>
+        {/* Indicador táctil para celular */}
+        <div className="sm:hidden px-3 py-1.5 bg-[#F0F5EE] border-b border-[#C5D6BE] text-[10px] text-[#2E5A44] font-medium flex items-center justify-center gap-1.5 select-none">
+          <span>↔️</span>
+          <span>Desliza para ver días · En los topes cambia de semana</span>
+        </div>
 
-              <div className="flex-1 grid grid-cols-7 divide-x divide-[#C5D6BE]/60">
+        {/* ENCABEZADOS DE LOS 7 DÍAS (STICKY AL VIEWPORT CON TRACK GPU TRANSLATE3D CERO LAG) */}
+        <div
+          style={{ top: `${stickyTopOffset}px` }}
+          onTouchStart={handleTouchStartHeaderSemanal}
+          onTouchMove={handleTouchMoveHeaderSemanal}
+          onTouchEnd={handleTouchEndHeaderSemanal}
+          onWheel={handleWheelHeaderSemanal}
+          className="sticky z-30 bg-white border-b border-[#C5D6BE] shadow-xs overflow-hidden touch-pan-y select-none"
+        >
+          {/* Celda HORA fija a la izquierda (sin recálculo de sticky horizontal) */}
+          <div className="absolute left-0 top-0 bottom-0 w-[74px] sm:w-[116px] pl-2.5 sm:pl-5 pr-3 bg-white border-r border-[#C5D6BE]/60 z-20 flex items-center justify-end pointer-events-none">
+            <span className="text-[11px] font-extrabold text-[#2E5A44] uppercase tracking-wider">
+              HORA
+            </span>
+          </div>
+
+          <div
+            ref={setHeaderTrackSemanalRef}
+            className="min-w-[980px] sm:min-w-[1050px] w-full pl-0 pr-4 sm:pr-6 pt-2 pb-2.5 flex items-center will-change-transform"
+          >
+            <div className="w-[74px] sm:w-[116px] flex-shrink-0" />
+
+            <div className="flex-1 grid grid-cols-7 divide-x divide-[#C5D6BE]/60 border-r border-[#C5D6BE]/60">
                 {diasDeLaSemana.map((d) => {
                   const citasDelDia = citasFiltradas.filter((r) => {
                     if (!r.fecha_inicio) return false;
-                    const fCita = parsearFechaBogotaIso(r.fecha_inicio);
+                    const fCita = new Date(r.fecha_inicio).toLocaleDateString('en-CA', {
+                      timeZone: 'America/Bogota',
+                    });
                     return fCita === d.fechaIso && r.estado !== 'cancelada' && r.estado !== 'bloqueada';
                   });
+                  const esDiaDestinoDrag = dragCitaSemanal?.targetFechaIso === d.fechaIso;
 
                   return (
                     <div
                       key={d.fechaIso}
                       className={`px-1.5 py-1 text-center transition-colors rounded-xl mx-0.5 ${
-                        d.esHoy ? 'bg-[#F5F8F4] ring-1 ring-[#2E5A44]/25' : ''
+                        esDiaDestinoDrag
+                          ? dragCitaSemanal.esValido
+                            ? 'bg-emerald-50 ring-2 ring-emerald-500/60'
+                            : 'bg-rose-50 ring-2 ring-rose-500/60'
+                          : d.esHoy
+                          ? 'bg-[#F5F8F4] ring-1 ring-[#2E5A44]/25'
+                          : ''
                       }`}
                     >
                       <p
@@ -2885,13 +4684,23 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
                     </div>
                   );
                 })}
-              </div>
             </div>
+          </div>
+        </div>
 
+        {/* Grilla Semanal dividida en 7 días y con horas de apertura a cierre (sin ventana vertical interna) */}
+        <div
+          ref={scrollSemanalRef}
+          onScroll={handleScrollBodySemanal}
+          onTouchStart={handleTouchStartSemanalBody}
+          onTouchEnd={handleTouchEndSemanalBody}
+          className="relative overflow-x-auto touch-pan-x touch-pan-y rounded-b-3xl bg-white"
+        >
+          <div className="min-w-[980px] sm:min-w-[1050px] w-full pl-0 pr-4 sm:pr-6 pt-3 pb-2.5 sm:pb-5">
             {/* CUERPO DEL TIMELINE CONTINUO POR COLUMNAS DE DÍAS (LUNES A DOMINGO) */}
             <div className="flex relative" style={{ height: `${ALTURA_TOTAL_TIMELINE}px` }}>
-              {/* Columna de Horas a la izquierda */}
-              <div className="w-16 sm:w-24 pr-3 flex-shrink-0 relative select-none">
+              {/* Columna de Horas a la izquierda (z-30 sólido y ancho idéntico al encabezado fijo HORA) */}
+              <div className="w-[74px] sm:w-[116px] pl-2.5 sm:pl-5 pr-3 flex-shrink-0 relative select-none sticky left-0 z-30 bg-white border-r border-[#C5D6BE]/60">
                 {horasTimeline.map((h, index) => (
                   <div
                     key={h}
@@ -2903,49 +4712,70 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
                     </span>
                   </div>
                 ))}
+                {esSemanaActual && estaEnHorario && (
+                  <span
+                    className="absolute right-1.5 -mt-2.5 z-10 bg-red-500 text-white text-[10px] sm:text-[11px] font-bold px-1.5 sm:px-2 py-0.5 rounded-full shadow-md flex items-center gap-1 select-none pointer-events-none"
+                    style={{ top: `${posicionYLinea}px` }}
+                  >
+                    <span className="w-1.5 h-1.5 rounded-full bg-white animate-ping" />
+                    {horaMinutosActualStr}
+                  </span>
+                )}
               </div>
 
               {/* 7 Columnas de los Días a la derecha */}
-              <div className="flex-1 grid grid-cols-7 divide-x divide-[#C5D6BE]/60 relative border-l border-[#C5D6BE]/60">
+              <div
+                ref={columnasDiasSemanalRef}
+                className="flex-1 grid grid-cols-7 divide-x divide-[#C5D6BE]/60 relative border-r border-[#C5D6BE]/60"
+              >
                 {/* FRONTAL: Línea roja de la hora actual en tiempo real si esta semana incluye hoy */}
                 {esSemanaActual && estaEnHorario && (
                   <div
-                    className="absolute left-0 right-0 z-30 pointer-events-none flex items-center transition-all duration-700"
+                    className="absolute left-0 right-0 z-20 pointer-events-none flex items-center transition-all duration-700"
                     style={{ top: `${posicionYLinea}px` }}
                   >
-                    <span className="absolute -left-14 sm:-left-16 -top-2.5 bg-red-500 text-white text-[10px] sm:text-[11px] font-bold px-2 py-0.5 rounded-full shadow-md flex items-center gap-1 select-none">
-                      <span className="w-1.5 h-1.5 rounded-full bg-white animate-ping" />
-                      {horaMinutosActualStr}
-                    </span>
                     <span className="w-2.5 h-2.5 rounded-full bg-red-500 -ml-1 ring-2 ring-white shadow-xs" />
                     <div className="flex-1 h-[2px] bg-red-500 shadow-xs" />
                   </div>
                 )}
 
                 {/* Las 7 Columnas de días */}
-                {diasDeLaSemana.map((d) => {
-                  const citasDelDia = citasFiltradas.filter((r) => {
-                    if (!r.fecha_inicio) return false;
-                    const fCita = parsearFechaBogotaIso(r.fecha_inicio);
-                    return fCita === d.fechaIso && r.estado !== 'cancelada';
-                  });
+                {diasDeLaSemana.map((d, dayIdx) => {
+                  const citasDelDia = citasFiltradas
+                    .filter((r) => {
+                      if (!r.fecha_inicio) return false;
+                      const fCita = new Date(r.fecha_inicio).toLocaleDateString('en-CA', {
+                        timeZone: 'America/Bogota',
+                      });
+                      return fCita === d.fechaIso && r.estado !== 'cancelada';
+                    })
+                    .sort((a, b) => new Date(a.fecha_inicio).getTime() - new Date(b.fecha_inicio).getTime());
 
                   const posicionesDia = calcularPosicionesCitas(citasDelDia, horaAperturaNum);
+                  const esColumnaDestinoDrag = dragCitaSemanal?.modo === 'semanal' && dragCitaSemanal?.targetFechaIso === d.fechaIso;
 
                   return (
                     <div
                       key={d.fechaIso}
-                      className={`relative h-full ${d.esHoy ? 'bg-rose-50/10' : ''}`}
+                      className={`relative h-full transition-colors ${
+                        esColumnaDestinoDrag && dragCitaSemanal
+                          ? dragCitaSemanal.esValido
+                            ? 'bg-emerald-50/35'
+                            : 'bg-rose-50/35'
+                          : d.esHoy
+                          ? 'bg-rose-50/10'
+                          : ''
+                      }`}
                     >
-                      {/* Filas de fondo con guías horarias completas y de media hora */}
-                      <div className="absolute inset-0 flex flex-col pointer-events-none">
+                      {/* Filas de fondo con guías horarias completas y de media hora clicables para agendar */}
+                      <div className="absolute inset-0 flex flex-col">
                         {horasTimeline.map((h) => (
                           <div
                             key={h}
-                            className="relative border-b border-[#C5D6BE]/60"
+                            className="relative border-b border-[#C5D6BE]/60 flex flex-col"
                             style={{ height: `${ALTURA_HORA_PX}px` }}
                           >
-                            <div className="absolute left-0 right-0 top-1/2 border-b border-dashed border-[#C5D6BE]/35" />
+                            {renderSubFranjas30Min(h, d.fechaIso, especialistaIdActual, d.esHoy, ahoraMs, 'semanal')}
                           </div>
                         ))}
                       </div>
@@ -2961,9 +4791,11 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
                           const nombreClienta = obtenerNombreClienta(cita);
                           const servicioNombre = obtenerServicioCita(cita);
 
-                          const inicioMs = new Date(normalizarIsoBogota(cita.fecha_inicio)).getTime();
-                          const finMs = cita.fecha_fin ? new Date(normalizarIsoBogota(cita.fecha_fin)).getTime() : inicioMs + 45 * 60000;
+                          const inicioMs = new Date(cita.fecha_inicio).getTime();
+                          const finMs = cita.fecha_fin ? new Date(cita.fecha_fin).getTime() : inicioMs + 45 * 60000;
                           const estaEnAtencion = d.esHoy && !esBloqueada && cita.estado !== 'completada' && cita.estado !== 'cancelada' && ahoraMs >= inicioMs && ahoraMs < finMs;
+                          const esMovible = !esBloqueada && cita.estado !== 'completada' && cita.estado !== 'cancelada' && finMs > ahoraMs;
+                          const esCitaArrastrada = dragCitaSemanal?.cita.id === cita.id;
 
                           const leftPercent = (colIndex / totalCols) * 100;
                           const widthPercent = (1 / totalCols) * 100;
@@ -2974,38 +4806,43 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
                           return (
                             <div
                               key={cita.id}
-                              draggable={esAdmin && !esBloqueada}
-                              onDragStart={(e) => {
-                                setDragCitaId(cita.id);
-                                e.dataTransfer.setData('text/plain', cita.id);
-                                e.dataTransfer.effectAllowed = 'move';
+                              data-cita-sem-card="true"
+                              onClick={(e) => e.stopPropagation()}
+                              onPointerDown={(e) => iniciarHoldCitaSemanal(cita, dayIdx, d.fechaIso, pos, e)}
+                              onContextMenu={(e) => {
+                                if (esMovible) e.preventDefault();
                               }}
-                              onDragEnd={() => {
-                                setDragCitaId(null);
-                                setDragOverColId(null);
-                              }}
-                              onMouseEnter={(e) => abrirPopoverCita(cita, e)}
-                              onMouseLeave={cerrarPopoverCita}
                               style={{
                                 top: `${top}px`,
                                 height: `${alturaReal}px`,
                                 left: `calc(${leftPercent}% + 2px)`,
                                 width: `calc(${widthPercent}% - 4px)`,
+                                WebkitTouchCallout: 'none',
                               }}
-                              className={`absolute z-20 pointer-events-auto rounded-xl border text-xs p-1.5 transition-all shadow-2xs hover:shadow-lg hover:scale-[1.02] hover:z-30 flex flex-col justify-between overflow-hidden cursor-pointer ${
-                                esBloqueada
-                                  ? 'bg-gradient-to-r from-amber-50 to-orange-50/80 border-amber-300 text-amber-900 shadow-amber-100/50'
-                                  : estaEnAtencion
-                                  ? 'bg-rose-50/90 border-[#2E5A44] ring-2 ring-[#2E5A44]/20 text-[#2E5A44]'
-                                  : cita.estado === 'pendiente_anticipo' || cita.estado === 'pendiente_pago'
-                                  ? 'bg-amber-50/90 border-amber-300 text-amber-950'
-                                  : cita.estado === 'completada'
-                                  ? 'bg-emerald-50/90 border-emerald-300 text-emerald-950'
-                                  : cita.estado === 'cancelada'
-                                  ? 'bg-slate-50 border-slate-200 opacity-60 text-slate-700'
-                                  : 'bg-white border-[#C5D6BE] hover:border-[#2E5A44] text-[#1C2922]'
+                              className={`absolute z-10 pointer-events-auto rounded-xl border text-xs p-1.5 transition-all select-none flex flex-col justify-between overflow-hidden ${
+                                esCitaArrastrada
+                                  ? 'border-2 border-dashed border-[#2E5A44]/45 bg-[#F5F8F4]/70 opacity-60 shadow-none pointer-events-none'
+                                  : `shadow-2xs hover:shadow-lg hover:scale-[1.02] hover:z-20 ${
+                                      esMovible ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer'
+                                    } ${
+                                      esBloqueada
+                                        ? 'bg-gradient-to-r from-amber-50 to-orange-50/80 border-amber-300 text-amber-900 shadow-amber-100/50'
+                                        : estaEnAtencion
+                                        ? 'bg-rose-50/90 border-[#2E5A44] ring-2 ring-[#2E5A44]/20 text-[#2E5A44]'
+                                        : cita.estado === 'pendiente_anticipo' || cita.estado === 'pendiente_pago'
+                                        ? 'bg-amber-50/90 border-amber-300 text-amber-950'
+                                        : cita.estado === 'completada'
+                                        ? 'bg-emerald-50/90 border-emerald-300 text-emerald-950'
+                                        : cita.estado === 'cancelada'
+                                        ? 'bg-slate-50 border-slate-200 opacity-60 text-slate-700'
+                                        : 'bg-white border-[#C5D6BE] hover:border-[#2E5A44] text-[#1C2922]'
+                                    }`
                               }`}
-                              title="Pasa el mouse para ver todos los detalles de esta cita"
+                              title={
+                                esMovible
+                                  ? 'Clic corto: ver detalles · Mantén presionado: mover a otro día u horario'
+                                  : 'Clic para ver todos los detalles de esta cita'
+                              }
                             >
                               {/* Fila 1: Hora exacta y Estado */}
                               <div className="flex items-center justify-between gap-1 leading-none">
@@ -3015,7 +4852,7 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
                                   ) : (
                                     <IconClock className="w-2.5 h-2.5 text-[#C5A059] shrink-0" />
                                   )}
-                                  <span>{horaInicio}{horaFin ? `-${horaFin}` : ''}</span>
+                                  <span>{formatearRangoHoras12(horaInicio, horaFin, true)}</span>
                                 </div>
 
                                 {estaEnAtencion ? (
@@ -3037,7 +4874,7 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
                                         : 'bg-[#E8F0E5] text-[#2E5A44] border-[#C5D6BE]'
                                     }`}
                                   >
-                                    {esBloqueada ? 'BLOQ' : (cita.estado === 'pendiente_anticipo' || cita.estado === 'pendiente_pago') ? 'ABONO' : cita.estado === 'completada' ? 'LISTA' : 'CONF'}
+                                    {esBloqueada ? 'BLOQ' : (cita.estado === 'pendiente_anticipo' || cita.estado === 'pendiente_pago') ? 'ABONO' : cita.estado === 'completada' ? 'LISTA' : esPorConfirmar(cita) ? 'POR CONF.' : 'CONF'}
                                   </span>
                                 )}
                               </div>
@@ -3071,11 +4908,102 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
                     </div>
                   );
                 })}
+
+                {/* Previsualización magnética y bloque flotante durante el arrastre */}
+                {dragCitaSemanal && dragCitaSemanal.modo === 'semanal' && (() => {
+                  const dragHoraIni = formatearMinutosAHHMM(horaAperturaNum, dragCitaSemanal.targetMinInicio);
+                  const dragHoraFin = formatearMinutosAHHMM(
+                    horaAperturaNum,
+                    dragCitaSemanal.targetMinInicio + dragCitaSemanal.duracionMinutos
+                  );
+                  const dragNombre = obtenerNombreClienta(dragCitaSemanal.cita);
+                  const dragServicio = obtenerServicioCita(dragCitaSemanal.cita);
+
+                  return (
+                    <>
+                      {/* Recuadro guía magnético (posición exacta donde encajará al soltar) */}
+                      <div
+                        style={{
+                          top: `${dragCitaSemanal.snappedTopPx}px`,
+                          height: `${dragCitaSemanal.alturaPx}px`,
+                          left: `calc(${(dragCitaSemanal.targetDayIndex / 7) * 100}% + 2px)`,
+                          width: `calc(${100 / 7}% - 4px)`,
+                          transition: 'top 90ms ease-out, left 100ms ease-out',
+                        }}
+                        className={`absolute z-30 pointer-events-none rounded-xl border-2 border-dashed flex items-center justify-center p-1 text-center ${
+                          dragCitaSemanal.esValido
+                            ? dragCitaSemanal.esTraslapeParcial
+                              ? 'border-violet-500 bg-violet-50/75 text-violet-900 shadow-sm'
+                              : 'border-emerald-500 bg-emerald-50/75 text-emerald-800 shadow-sm'
+                            : 'border-rose-500 bg-rose-50/80 text-rose-700 shadow-sm'
+                        }`}
+                      >
+                        <span className="text-[9px] font-extrabold font-mono px-1.5 py-0.5 rounded bg-white/90 shadow-2xs truncate">
+                          {dragCitaSemanal.esValido
+                            ? dragCitaSemanal.esTraslapeParcial
+                              ? `✓ Traslape ${dragHoraIni}-${dragHoraFin}`
+                              : `✓ ${dragHoraIni}-${dragHoraFin}`
+                            : `⚠ ${dragCitaSemanal.motivoInvalido || 'No disponible'}`}
+                        </span>
+                      </div>
+
+                      {/* Bloque flotante con movimiento continuo */}
+                      <div
+                        style={{
+                          top: `${dragCitaSemanal.rawTopPx}px`,
+                          height: `${dragCitaSemanal.alturaPx}px`,
+                          left: `calc(${(dragCitaSemanal.targetDayIndex / 7) * 100}% + 2px)`,
+                          width: `calc(${100 / 7}% - 4px)`,
+                          transition: 'left 100ms ease-out',
+                        }}
+                        className={`absolute z-40 pointer-events-none rounded-xl border-2 p-1.5 shadow-2xl scale-[1.03] flex flex-col justify-between overflow-hidden ring-4 backdrop-blur-xs select-none ${
+                          dragCitaSemanal.esValido
+                            ? dragCitaSemanal.esTraslapeParcial
+                              ? 'bg-white/95 border-violet-600 ring-violet-400/35 text-[#1C2922]'
+                              : 'bg-white/95 border-[#2E5A44] ring-emerald-400/35 text-[#1C2922]'
+                            : 'bg-rose-50/95 border-rose-500 ring-rose-400/35 text-rose-950'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-1 leading-none">
+                          <div className="font-mono font-bold text-[9px] truncate flex items-center gap-0.5 text-[#2E5A44]">
+                            <IconClock className="w-2.5 h-2.5 shrink-0" />
+                            <span>{dragHoraIni}-{dragHoraFin}</span>
+                          </div>
+                          <span
+                            className={`text-[8px] font-extrabold px-1 py-0.2 rounded border shrink-0 ${
+                              dragCitaSemanal.esValido
+                                ? dragCitaSemanal.esTraslapeParcial
+                                  ? 'bg-violet-100 text-violet-800 border-violet-300'
+                                  : 'bg-emerald-100 text-emerald-800 border-emerald-300'
+                                : 'bg-rose-100 text-rose-800 border-rose-300'
+                            }`}
+                          >
+                            {dragCitaSemanal.esValido
+                              ? dragCitaSemanal.esTraslapeParcial
+                                ? '✓ Traslape'
+                                : '✓ Libre'
+                              : dragCitaSemanal.motivoInvalido}
+                          </span>
+                        </div>
+
+                        <div className="leading-tight my-0.5 truncate">
+                          <p className="font-bold text-[10px] truncate">{dragNombre}</p>
+                        </div>
+
+                        {dragCitaSemanal.alturaPx >= 54 && (
+                          <div className="leading-none text-[9px] text-[#5A6B60] truncate pt-0.5 border-t border-[#E8F0E5]/70">
+                            <span className="truncate">💅 {dragServicio}</span>
+                          </div>
+                        )}
+                      </div>
+                    </>
+                  );
+                })()}
               </div>
             </div>
           </div>
         </div>
-      </div>
+      </motion.div>
     );
   };
 
@@ -3100,17 +5028,17 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
         )}
       </AnimatePresence>
 
-      {/* BARRA SUPERIOR ELEGANTE (ESTRUCTURA 2 FILAS CON PALETA ÓPALO) */}
-      <header className="bg-white/95 backdrop-blur-md sticky top-0 z-40 border-b border-[#C5D6BE] shadow-xs">
-        <div className="max-w-7xl mx-auto px-3.5 sm:px-4 py-2.5 sm:py-3">
-
-          {/* FILA 1: Marca/Perfil a la izquierda, En vivo / Recargar / Salir a la derecha */}
+      {/* BARRA SUPERIOR ELEGANTE (En móvil se desplaza al bajar; en desktop/tablet permanece fija) */}
+      <header ref={desktopHeaderRef} className="bg-white/95 backdrop-blur-md md:sticky md:top-0 z-40 md:border-b border-[#C5D6BE] md:shadow-xs">
+        <div className="max-w-7xl mx-auto px-3.5 sm:px-4 pt-2.5 pb-1.5 md:py-3">
+          
+          {/* FILA 1: Marca/Perfil a la izquierda, Controles del Sistema a la derecha */}
           <div className="flex items-center justify-between gap-3">
-            {/* Logo, Nombre y Subtítulo */}
-            <div className="flex items-center gap-2.5 min-w-0">
+            {/* Lado Izquierdo: Logo, Nombre y Perfil */}
+            <div className="flex items-center gap-2.5 shrink-0">
               <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-[#F5F8F4] p-1 border border-[#C5D6BE] overflow-hidden shrink-0 flex items-center justify-center">
                 <img
-                  src="/opalo-nails-logo.png"
+                  src="/logo-opalo.jpg"
                   alt="Logo Ópalo Nails Spa"
                   className="w-full h-full object-contain"
                   onError={(e) => {
@@ -3118,12 +5046,12 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
                   }}
                 />
               </div>
-              <div className="min-w-0">
-                <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
+              <div>
+                <div className="flex items-center gap-1.5 sm:gap-2">
                   <h1 className="font-bold text-sm sm:text-base text-[#1C2922] font-serif leading-none truncate">
-                    {spaConfigFull.nombre || 'Ópalo Nails Spa'}
+                    Ópalo Nails Spa
                   </h1>
-                  <span className={`text-[9px] sm:text-[10px] font-bold px-2 py-0.5 rounded-full border shrink-0 flex items-center gap-1 ${perfilActual.colorBadge}`}>
+                  <span className={`text-[9px] sm:text-[10px] font-bold px-1.5 sm:px-2 py-0.5 rounded-full border shrink-0 flex items-center gap-1.5 ${perfilActual.colorBadge}`}>
                     {perfilActual.foto ? (
                       <img src={perfilActual.foto} alt="" className="w-3.5 h-3.5 rounded-full object-cover border border-[#C5D6BE]" />
                     ) : (
@@ -3132,16 +5060,17 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
                     <span>{esAdmin ? `${perfilActual.nombre.replace(/\s*\(Administradora\)/i, '')} (Admin)` : perfilActual.nombre}</span>
                   </span>
                 </div>
-                <p className="text-[10px] sm:text-[11px] text-[#5A6B60] mt-0.5 hidden sm:block truncate">
-                  {spaConfigFull.ciudad || 'Pereira, Colombia'} · Panel de Control de Turnos
+                <p className="text-[10px] sm:text-[11px] text-[#5A6B60] mt-0.5 hidden sm:block">
+                  Pereira, Colombia · Panel de Control de Turnos
                 </p>
               </div>
             </div>
 
-            {/* Derecha: Indicador Realtime, Recargar, Abrir QR / Web, Salir */}
+            {/* Lado Derecho: Indicador Realtime, Recargar, Volver Web y Salir */}
             <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+              {/* Indicador de conexión Realtime */}
               <div
-                className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-semibold border transition select-none ${
+                className={`flex items-center gap-1.5 px-2 py-1 sm:px-2.5 sm:py-1.5 rounded-xl text-2xs font-semibold border transition select-none ${
                   realtimeConectado
                     ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
                     : 'bg-slate-50 text-slate-500 border-slate-200'
@@ -3162,6 +5091,7 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
                 </span>
               </div>
 
+              {/* Recargar datos */}
               <button
                 onClick={() => cargarReservas()}
                 disabled={cargando}
@@ -3171,19 +5101,13 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
                 <IconRefresh className={`w-3.5 h-3.5 sm:w-4 sm:h-4 ${cargando ? 'animate-spin' : ''}`} />
               </button>
 
-              {onIrAWebReservas && (
-                <button
-                  onClick={onIrAWebReservas}
-                  className="p-1.5 sm:p-2 rounded-xl border border-[#C5D6BE] hover:bg-[#E8F0E5] text-[#5A6B60] hover:text-[#2E5A44] transition cursor-pointer"
-                  title="Abrir página principal"
-                >
-                  <IconExternalLink className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
-                </button>
-              )}
+              {/* Volver a la página principal */}
+              {onIrAWebReservas && (<button onClick={onIrAWebReservas} className="p-1.5 sm:p-2 rounded-xl border border-[#C5D6BE] hover:bg-[#E8F0E5] text-[#5A6B60] hover:text-[#2E5A44] transition cursor-pointer" title="Abrir vista principal"><IconExternalLink className="w-3.5 h-3.5 sm:w-4 sm:h-4" /></button>)}
 
+              {/* Salir */}
               <button
                 onClick={handleCerrarSesion}
-                className="flex items-center gap-1 p-1.5 sm:px-3 sm:py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-[#5A6B60] text-xs font-semibold transition cursor-pointer"
+                className="flex items-center gap-1 p-1.5 sm:px-2.5 sm:py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-[#5A6B60] text-xs font-semibold transition cursor-pointer"
                 title="Cambiar de perfil / Cerrar sesión"
               >
                 <IconLogout className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
@@ -3192,14 +5116,14 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
             </div>
           </div>
 
-          {/* FILA 2 (DESKTOP): Agenda/Métricas a la izquierda + 5 botones operativos a la derecha */}
-          <div className="hidden md:flex items-center justify-between gap-3 mt-2.5 pt-2.5 border-t border-[#C5D6BE]/40">
-            {/* Pestañas Agenda de Turnos | Métricas */}
+          {/* FILA 2: VISTA TABLET & DESKTOP (>= md) - Pestañas a la izquierda, Botones operativos a la derecha sin sobreposición */}
+          <div className="hidden md:flex items-center justify-between gap-3 mt-2.5 pt-2.5 border-t border-[#C5D6BE]/50">
+            {/* Pestañas Agenda / Métricas (Izquierda en Tablet/Desktop) */}
             {esAdmin ? (
-              <div className="flex items-center bg-[#E8F0E5] p-1 rounded-full border border-[#C5D6BE] shrink-0">
+              <div className="flex items-center bg-[#E8F0E5] p-1 rounded-xl border border-[#C5D6BE] shrink-0">
                 <button
                   onClick={() => setTabAdmin('agenda')}
-                  className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-bold transition cursor-pointer ${
+                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
                     tabAdmin === 'agenda'
                       ? 'bg-white text-[#2E5A44] shadow-xs'
                       : 'text-[#5A6B60] hover:text-[#1C2922]'
@@ -3210,7 +5134,7 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
                 </button>
                 <button
                   onClick={() => setTabAdmin('metricas')}
-                  className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-bold transition cursor-pointer ${
+                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
                     tabAdmin === 'metricas'
                       ? 'bg-white text-[#2E5A44] shadow-xs'
                       : 'text-[#5A6B60] hover:text-[#1C2922]'
@@ -3224,55 +5148,73 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
               <div />
             )}
 
-            {/* Botones Operativos en el mismo orden exacto */}
+            {/* Botones Operativos en Tablet / Desktop (con flex-wrap para pantallas medianas) */}
             <div className="flex items-center gap-2 flex-wrap justify-end">
-              {esAdmin && (
-                <button
-                  onClick={() => abrirModalAgendar()}
-                  className="flex items-center gap-1.5 px-3.5 py-2 bg-[#2E5A44] hover:bg-[#224433] text-white text-xs font-bold rounded-full transition shadow-xs cursor-pointer active:scale-95"
-                >
-                  <IconPlus className="w-3.5 h-3.5 stroke-[3]" />
-                  <span>Agendar Cita</span>
-                </button>
-              )}
+              {/* Botón Agendar Cita (Disponible para Admin y Manicuristas) */}
+              <button
+                onClick={() => abrirModalAgendar()}
+                className="flex items-center gap-1.5 px-3.5 py-1.5 sm:py-2 bg-gradient-to-r from-[#2E5A44] to-[#C5A059] hover:from-[#224433] hover:to-[#3A6B52] text-white text-xs font-bold rounded-xl transition shadow-xs cursor-pointer active:scale-95"
+              >
+                <IconPlus className="w-4 h-4 stroke-[3]" />
+                <span>Agendar Cita</span>
+              </button>
 
+              {/* Botón Bloquear Horario */}
               <button
                 onClick={() => abrirModalBloquear()}
-                className="flex items-center gap-1.5 px-3.5 py-2 bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold rounded-full transition shadow-xs cursor-pointer active:scale-95"
-                title="Bloquear una o varias horas"
+                className="flex items-center gap-1.5 px-3 py-1.5 sm:py-2 bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold rounded-xl transition shadow-xs cursor-pointer active:scale-95"
+                title="Bloquear una o varias horas para que las clientas no puedan reservar"
               >
                 <IconLock className="w-3.5 h-3.5 stroke-[2.5]" />
                 <span>{esAdmin ? 'Bloquear Horario' : 'Bloquear Mi Horario'}</span>
               </button>
 
+              {/* Botón Exclusivo para la Admin: Configuración de Horario de Trabajo y Anticipos */}
               {esAdmin && (
                 <button
                   onClick={() => setModalConfigAnticipoAbierto(true)}
-                  className="flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-bold transition shadow-xs cursor-pointer border bg-white border-[#C5D6BE] text-[#2E5A44] hover:bg-[#E8F0E5]"
-                  title="Configuración general del spa: horarios, anticipos, traslapes, especialistas y servicios"
+                  className="flex items-center gap-1.5 px-3 py-1.5 sm:py-2 rounded-xl text-xs font-bold transition shadow-xs cursor-pointer border bg-white border-[#C5D6BE] text-[#2E5A44] hover:bg-[#E8F0E5]"
+                  title="Configuración general del spa: horarios de trabajo, anticipos y cuentas de recaudo"
                 >
                   <IconSettings className="w-3.5 h-3.5 text-[#C5A059]" />
                   <span>Configuración del Spa</span>
                 </button>
               )}
 
+              {/* Botón Exclusivo para la Admin: Vinculación de WhatsApp (No invasivo) */}
               {esAdmin && (
                 <button
                   onClick={() => setModalWhatsAppAbierto(true)}
-                  className="flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-bold transition shadow-xs cursor-pointer border bg-white border-emerald-300 text-emerald-700 hover:bg-emerald-50"
-                  title="Vincular WhatsApp (Baileys v7 - Solo confirmaciones y recordatorios)"
+                  className="flex items-center gap-1.5 px-3 py-1.5 sm:py-2 bg-white hover:bg-emerald-50 text-emerald-800 border border-emerald-300 text-xs font-bold rounded-xl transition shadow-xs cursor-pointer active:scale-95"
+                  title="Estado del bot de WhatsApp y escaneo del código QR"
                 >
                   <IconBrandWhatsapp className="w-3.5 h-3.5 text-emerald-600" />
                   <span>WhatsApp</span>
-                  <span className={`w-2 h-2 rounded-full ${whatsappConectado ? 'bg-emerald-500' : 'bg-slate-300'}`} />
+                  <span
+                    className={`w-2 h-2 rounded-full ${
+                      whatsappConectado === true
+                        ? 'bg-emerald-500'
+                        : whatsappConectado === false
+                        ? 'bg-amber-500 animate-pulse'
+                        : 'bg-slate-400'
+                    }`}
+                    title={
+                      whatsappConectado === true
+                        ? 'Conectado'
+                        : whatsappConectado === false
+                        ? 'Requiere vincular QR'
+                        : 'Consultando'
+                    }
+                  />
                 </button>
               )}
 
+              {/* Botón Exclusivo para la Admin: Clientes con Bot Silenciado (Atención Humana) */}
               {esAdmin && (
                 <button
                   onClick={abrirModalExclusiones}
-                  className="flex items-center gap-1.5 px-3.5 py-2 bg-white hover:bg-[#E8F0E5] text-[#2E5A44] border border-[#C5D6BE] text-xs font-bold rounded-full transition shadow-xs cursor-pointer active:scale-95"
-                  title="Gestionar números restringidos para no enviar notificaciones"
+                  className="flex items-center gap-1.5 px-3 py-1.5 sm:py-2 bg-white hover:bg-[#E8F0E5] text-[#2E5A44] border border-[#C5D6BE] text-xs font-bold rounded-xl transition shadow-xs cursor-pointer active:scale-95"
+                  title="Gestionar números restringidos del bot para atención personalizada"
                 >
                   <IconLock className="w-3.5 h-3.5 text-[#2E5A44]" />
                   <span>Números Restringidos</span>
@@ -3286,10 +5228,10 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
             </div>
           </div>
 
-          {/* FILA EXCLUSIVA PARA MÓVIL (< md): Segmented Tabs & Barra de Acciones Deslizable */}
-          <div className="md:hidden mt-2 pt-2 border-t border-[#C5D6BE]/40 space-y-2">
-            {/* Pestañas Agenda / Métricas a ancho completo en móvil */}
-            {esAdmin && (
+          {/* FILA EXCLUSIVA PARA MÓVIL (< md): Pestañas y Botones Secundarios (Quedan arriba al hacer scroll hacia abajo) */}
+          {esAdmin && (
+            <div className="md:hidden mt-2 pt-2 border-t border-[#C5D6BE]/40 space-y-2">
+              {/* Pestañas Agenda / Métricas a ancho completo en móvil */}
               <div className="grid grid-cols-2 bg-[#E8F0E5] p-1 rounded-xl border border-[#C5D6BE]">
                 <button
                   onClick={() => setTabAdmin('agenda')}
@@ -3314,76 +5256,78 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
                   <span>Métricas</span>
                 </button>
               </div>
-            )}
 
-            {/* Barra de Acciones Deslizable y Limpia para Móvil */}
-            <div className="flex items-center gap-2 overflow-x-auto no-scrollbar py-0.5">
-              {/* Agendar */}
-              {esAdmin && (
-                <button
-                  onClick={() => abrirModalAgendar()}
-                  className="flex items-center gap-1.5 px-3 py-1.5 bg-gradient-to-r from-[#2E5A44] to-[#C5A059] text-white text-xs font-bold rounded-xl transition shadow-xs shrink-0 cursor-pointer active:scale-95"
-                >
-                  <IconPlus className="w-3.5 h-3.5 stroke-[3]" />
-                  <span>Agendar Cita</span>
-                </button>
-              )}
-
-              {/* Bloquear */}
-              <button
-                onClick={() => abrirModalBloquear()}
-                className="flex items-center gap-1.5 px-3 py-1.5 bg-amber-500 text-white text-xs font-bold rounded-xl transition shadow-xs shrink-0 cursor-pointer active:scale-95"
-              >
-                <IconLock className="w-3.5 h-3.5 stroke-[2.5]" />
-                <span>{esAdmin ? 'Bloquear Horario' : 'Bloquear Mi Horario'}</span>
-              </button>
-
-              {/* WhatsApp QR */}
-              {esAdmin && (
-                <button
-                  onClick={() => setModalWhatsAppAbierto(true)}
-                  className={`flex items-center gap-1.5 px-3 py-1.5 border text-xs font-bold rounded-xl transition shadow-xs shrink-0 cursor-pointer active:scale-95 ${
-                    whatsappConectado
-                      ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
-                      : 'bg-white text-[#2E5A44] border-[#C5D6BE]'
-                  }`}
-                >
-                  <IconBrandWhatsapp className="w-3.5 h-3.5" />
-                  <span>WhatsApp</span>
-                </button>
-              )}
-
-              {/* Configuración Spa */}
-              {esAdmin && (
+              {/* Botones Secundarios de Administración (Config. Spa, WhatsApp, Números Restringidos) */}
+              <div className="grid grid-cols-2 gap-2 pt-0.5">
+                {/* Configuración Spa */}
                 <button
                   onClick={() => setModalConfigAnticipoAbierto(true)}
-                  className="flex items-center gap-1.5 px-3 py-1.5 bg-white text-[#2E5A44] border border-[#C5D6BE] text-xs font-bold rounded-xl transition shadow-xs shrink-0 cursor-pointer active:scale-95"
+                  className="flex items-center justify-center gap-1.5 px-3 py-2 bg-white text-[#2E5A44] border border-[#C5D6BE] text-xs font-bold rounded-xl transition shadow-xs cursor-pointer active:scale-95 hover:bg-[#F5F8F4]"
                 >
                   <IconSettings className="w-3.5 h-3.5 text-[#C5A059]" />
                   <span>Config. Spa</span>
                 </button>
-              )}
 
-              {/* Números Restringidos */}
-              {esAdmin && (
+                {/* WhatsApp Vinculación (Móvil) */}
+                <button
+                  onClick={() => setModalWhatsAppAbierto(true)}
+                  className="flex items-center justify-center gap-1.5 px-3 py-2 bg-white text-emerald-800 border border-emerald-300 text-xs font-bold rounded-xl transition shadow-xs cursor-pointer active:scale-95 hover:bg-emerald-50"
+                >
+                  <IconBrandWhatsapp className="w-3.5 h-3.5 text-emerald-600" />
+                  <span>WhatsApp</span>
+                  <span
+                    className={`w-2 h-2 rounded-full ${
+                      whatsappConectado === true
+                        ? 'bg-emerald-500'
+                        : whatsappConectado === false
+                        ? 'bg-amber-500 animate-pulse'
+                        : 'bg-slate-400'
+                    }`}
+                  />
+                </button>
+
+                {/* Números Restringidos */}
                 <button
                   onClick={abrirModalExclusiones}
-                  className="flex items-center gap-1.5 px-3 py-1.5 bg-white text-[#2E5A44] border border-[#C5D6BE] text-xs font-bold rounded-xl transition shadow-xs shrink-0 cursor-pointer active:scale-95"
+                  className="col-span-2 flex items-center justify-center gap-2 px-3 py-2 bg-white text-[#2E5A44] border border-[#C5D6BE] text-xs font-bold rounded-xl transition shadow-xs cursor-pointer active:scale-95 hover:bg-[#F5F8F4]"
                 >
                   <IconLock className="w-3.5 h-3.5 text-[#2E5A44]" />
                   <span>Números Restringidos</span>
                   {exclusionesBot.length > 0 && (
-                    <span className="px-1.5 py-0.2 rounded-full bg-[#2E5A44] text-white text-[9px] font-mono font-bold">
+                    <span className="px-1.5 py-0.5 rounded-full bg-[#2E5A44] text-white text-[10px] font-mono font-bold leading-none">
                       {exclusionesBot.length}
                     </span>
                   )}
                 </button>
-              )}
+              </div>
             </div>
-          </div>
+          )}
 
         </div>
       </header>
+
+      {/* BARRA FIJA (STICKY) EXCLUSIVA EN MÓVIL (< md): Ubicada debajo de los demás controles para que al bajar solo queden fijos "Agendar Cita" y "Bloquear Horario" con transición suave */}
+      <div ref={mobileStickyBarRef} className="md:hidden sticky top-0 z-40 bg-white/95 backdrop-blur-md border-b border-[#C5D6BE] shadow-xs px-3.5 py-2">
+        <div className="max-w-7xl mx-auto grid grid-cols-2 gap-2">
+          {/* Agendar (Disponible para Admin y Manicuristas) */}
+          <button
+            onClick={() => abrirModalAgendar()}
+            className="flex items-center justify-center gap-1.5 px-3 py-2 bg-gradient-to-r from-[#2E5A44] to-[#C5A059] text-white text-xs font-bold rounded-xl transition shadow-xs cursor-pointer active:scale-95"
+          >
+            <IconPlus className="w-3.5 h-3.5 stroke-[3]" />
+            <span>Agendar Cita</span>
+          </button>
+
+          {/* Bloquear */}
+          <button
+            onClick={() => abrirModalBloquear()}
+            className="flex items-center justify-center gap-1.5 px-3 py-2 bg-amber-500 text-white text-xs font-bold rounded-xl transition shadow-xs cursor-pointer active:scale-95"
+          >
+            <IconLock className="w-3.5 h-3.5 stroke-[2.5]" />
+            <span>{esAdmin ? 'Bloquear Horario' : 'Bloquear Mi Horario'}</span>
+          </button>
+        </div>
+      </div>
 
       {/* CONTENIDO PRINCIPAL */}
       <main className="max-w-7xl mx-auto w-full p-3 sm:p-6 space-y-4 sm:space-y-6 flex-1">
@@ -3464,7 +5408,7 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
                   {/* ACCESO RÁPIDO: Volver a Hoy a la izquierda */}
                   {fechaSeleccionada !== hoyStr && (
                     <button
-                      onClick={() => setFechaSeleccionada(hoyStr)}
+                      onClick={() => irAFecha(hoyStr)}
                       className="px-2 py-1 rounded-lg text-xs font-semibold bg-white text-[#2E5A44] hover:bg-[#E8F0E5] border border-[#C5D6BE] transition cursor-pointer shadow-2xs animate-in fade-in"
                       title="Volver a la fecha actual"
                     >
@@ -3482,11 +5426,19 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
 
                   {/* BOTÓN/ETIQUETA DINÁMICA: Hoy, Mañana, Ayer o Sáb, 10 oct */}
                   <button
-                    onClick={() => setFechaSeleccionada(hoyStr)}
+                    onClick={() => irAFecha(hoyStr)}
                     title={fechaSeleccionada === hoyStr ? 'Estás en el día de hoy' : 'Clic para volver al día de hoy'}
-                    className="px-2.5 py-1 rounded-lg text-xs font-bold transition cursor-pointer shadow-2xs bg-[#2E5A44] text-white min-w-[65px] text-center hover:opacity-95 active:scale-95"
+                    className="px-2.5 py-1 rounded-lg text-xs font-bold transition cursor-pointer shadow-2xs bg-[#2E5A44] text-white min-w-[65px] text-center hover:opacity-95 active:scale-95 overflow-hidden"
                   >
-                    {etiquetaFechaRelativa}
+                    <motion.span
+                      key={fechaSeleccionada}
+                      initial={{ y: direccionSlide * 6, opacity: 0 }}
+                      animate={{ y: 0, opacity: 1 }}
+                      transition={{ duration: 0.18 }}
+                      className="inline-block"
+                    >
+                      {etiquetaFechaRelativa}
+                    </motion.span>
                   </button>
 
                   <button
@@ -3498,11 +5450,14 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
                   </button>
 
                   <div className="relative pl-0.5">
-                    <input
-                      type="date"
+                    <SelectorFechaOpalo
+                      variante="compacto"
+                      alignDropdown="right"
+                      permitirFechasPasadas={true}
+                      hoyStr={hoyStr}
                       value={fechaSeleccionada}
-                      onChange={(e) => setFechaSeleccionada(e.target.value)}
-                      className="px-2 py-1 bg-white border border-[#C5D6BE] rounded-lg text-xs font-bold text-[#1C2922] outline-none cursor-pointer hover:border-[#2E5A44] transition shadow-2xs"
+                      onChange={(nuevaFecha) => irAFecha(nuevaFecha)}
+                      title="Seleccionar fecha en el calendario"
                     />
                   </div>
                 </div>
@@ -3511,7 +5466,7 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
                   {/* ACCESO RÁPIDO: Volver a la Semana Actual */}
                   {!diasDeLaSemana.some((d) => d.esHoy) && (
                     <button
-                      onClick={() => setFechaSeleccionada(hoyStr)}
+                      onClick={() => irAFecha(hoyStr)}
                       className="px-2 py-1 rounded-lg text-xs font-semibold bg-white text-[#2E5A44] hover:bg-[#E8F0E5] border border-[#C5D6BE] transition cursor-pointer shadow-2xs animate-in fade-in"
                       title="Volver a la semana actual"
                     >
@@ -3528,13 +5483,21 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
                   </button>
 
                   <button
-                    onClick={() => setFechaSeleccionada(hoyStr)}
+                    onClick={() => irAFecha(hoyStr)}
                     title="Semana activa. Clic para volver a la actual"
-                    className="px-2.5 py-1 rounded-lg text-xs font-bold transition cursor-pointer shadow-2xs bg-[#2E5A44] text-white min-w-[90px] text-center hover:opacity-95 active:scale-95"
+                    className="px-2.5 py-1 rounded-lg text-xs font-bold transition cursor-pointer shadow-2xs bg-[#2E5A44] text-white min-w-[90px] text-center hover:opacity-95 active:scale-95 overflow-hidden"
                   >
-                    {diasDeLaSemana.some((d) => d.esHoy)
-                      ? 'Esta Semana'
-                      : `Semana ${diasDeLaSemana[0]?.diaNum} - ${diasDeLaSemana[6]?.diaNum}`}
+                    <motion.span
+                      key={diasDeLaSemana[0]?.fechaIso || fechaSeleccionada}
+                      initial={{ y: direccionSlide * 6, opacity: 0 }}
+                      animate={{ y: 0, opacity: 1 }}
+                      transition={{ duration: 0.18 }}
+                      className="inline-block"
+                    >
+                      {diasDeLaSemana.some((d) => d.esHoy)
+                        ? 'Esta Semana'
+                        : `Semana ${diasDeLaSemana[0]?.diaNum} - ${diasDeLaSemana[6]?.diaNum}`}
+                    </motion.span>
                   </button>
 
                   <button
@@ -3546,11 +5509,13 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
                   </button>
 
                   <div className="relative pl-0.5">
-                    <input
-                      type="date"
+                    <SelectorFechaOpalo
+                      variante="compacto"
+                      alignDropdown="right"
+                      permitirFechasPasadas={true}
+                      hoyStr={hoyStr}
                       value={fechaSeleccionada}
-                      onChange={(e) => setFechaSeleccionada(e.target.value)}
-                      className="px-2 py-1 bg-white border border-[#C5D6BE] rounded-lg text-xs font-bold text-[#1C2922] outline-none cursor-pointer hover:border-[#2E5A44] transition shadow-2xs"
+                      onChange={(nuevaFecha) => irAFecha(nuevaFecha)}
                       title="Selecciona cualquier fecha para ver su semana"
                     />
                   </div>
@@ -3572,7 +5537,7 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
                   : `Planificación Semanal · ${etiquetaSemana}`}
               </h2>
               <span className="text-xs text-[#5A6B60]">
-                Horario: {configAnticipo.horaApertura || '08:00'} a {configAnticipo.horaCierre || '19:00'}
+                Horario: {formatearHora12(configAnticipo.horaApertura || '08:00')} a {formatearHora12(configAnticipo.horaCierre || '19:00')}
               </span>
             </div>
 
@@ -3592,11 +5557,11 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
                 </span>
               </button>
 
-              {canchas.map((cancha, i) => {
+              {canchas.map((cancha) => {
                 const totalCitas =
                   vistaAgenda === 'dia'
-                    ? reservasDelDia.filter((r) => reservaCorrespondeACancha(r, cancha, i) && r.estado !== 'cancelada').length
-                    : citasClientesDeLaSemana.filter((r) => reservaCorrespondeACancha(r, cancha, i)).length;
+                    ? reservasDelDia.filter((r) => r.cancha_id === cancha.id && r.estado !== 'cancelada').length
+                    : citasClientesDeLaSemana.filter((r) => r.cancha_id === cancha.id).length;
 
                 return (
                   <button
@@ -3608,7 +5573,7 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
                         : 'bg-white text-[#5A6B60] hover:text-[#1C2922] border border-[#C5D6BE]'
                     }`}
                   >
-                    <span>{i === 0 ? '👑' : '💅'} {cancha.nombre}</span>
+                    <span>💅 {cancha.nombre}</span>
                     <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-white/20 border border-current">
                       {totalCitas}
                     </span>
@@ -3622,71 +5587,63 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
               renderVistaSemanal(
                 especialistaSeleccionadaId === 'todas'
                   ? reservasDeLaSemana.filter((r) => r.estado !== 'cancelada')
-                  : reservasDeLaSemana.filter((r) => {
-                      const targetCancha = canchas.find((c) => c.id === especialistaSeleccionadaId);
-                      const targetIdx = canchas.findIndex((c) => c.id === especialistaSeleccionadaId);
-                      return (targetCancha ? reservaCorrespondeACancha(r, targetCancha, targetIdx) : r.cancha_id === especialistaSeleccionadaId) && r.estado !== 'cancelada';
-                    }),
+                  : reservasDeLaSemana.filter((r) => r.cancha_id === especialistaSeleccionadaId && r.estado !== 'cancelada'),
                 true,
                 especialistaSeleccionadaId
               )
-            ) : especialistaSeleccionadaId !== 'todas' ? (
-              (() => {
-                const targetCancha = canchas.find((c) => c.id === especialistaSeleccionadaId);
-                const targetIdx = canchas.findIndex((c) => c.id === especialistaSeleccionadaId);
-                const citasTarget = reservasDelDia.filter(
-                  (r) => (targetCancha ? reservaCorrespondeACancha(r, targetCancha, targetIdx) : r.cancha_id === especialistaSeleccionadaId) && r.estado !== 'cancelada'
-                );
-                return renderTimelineManicurista(
-                  citasTarget,
-                  targetCancha?.nombre || 'Especialista',
-                  targetCancha?.id,
-                  true
-                );
-              })()
             ) : (
-              /* TABLAS EN 4 COLUMNAS (1 POR CADA ESPECIALISTA) — Drag & Drop y Swipe táctil */
               <div
-                onTouchStart={handleTouchStartCalendario}
-                onTouchEnd={(e) => handleTouchEndCalendario(e, 'dia')}
-                className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4"
+                onTouchStart={handleTouchStartDia}
+                onTouchEnd={handleTouchEndDia}
+                className="touch-pan-y overflow-hidden"
               >
-              {canchas.map((cancha, idx) => {
-                const citasCancha = reservasDelDia.filter(
-                  (r) => reservaCorrespondeACancha(r, cancha, idx) && r.estado !== 'cancelada'
-                );
-                const esDropActivo = dragOverColId === cancha.id;
+                {/* Indicador táctil para celular */}
+                <div className="sm:hidden mb-2 px-3 py-1 bg-[#F5F8F4] border border-[#C5D6BE] rounded-xl text-[10px] text-[#2E5A44] font-medium flex items-center justify-center gap-1.5 select-none">
+                  <span>↔️</span>
+                  <span>Desliza a la izquierda o derecha para cambiar de día</span>
+                </div>
+
+                <motion.div
+                  key={`admin-dia-${fechaSeleccionada}-${especialistaSeleccionadaId}`}
+                  initial={{ x: direccionSlide * 60, opacity: 0.3 }}
+                  animate={{ x: 0, opacity: 1 }}
+                  transition={{ type: 'spring', stiffness: 360, damping: 28 }}
+                >
+                  {especialistaSeleccionadaId !== 'todas' ? (
+                  (() => {
+                    const targetCancha = canchas.find((c) => c.id === especialistaSeleccionadaId);
+                    const citasTarget = [...reservasDelDia]
+                      .filter((r) => r.cancha_id === especialistaSeleccionadaId && r.estado !== 'cancelada')
+                      .sort((a, b) => new Date(a.fecha_inicio).getTime() - new Date(b.fecha_inicio).getTime());
+                    return renderTimelineManicurista(
+                      citasTarget,
+                      targetCancha?.nombre || 'Especialista',
+                      targetCancha?.id,
+                      true
+                    );
+                  })()
+                ) : (
+                  /* TABLAS EN 4 COLUMNAS (1 POR CADA MANICURISTA) */
+                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+              {canchas.map((cancha) => {
+                const citasCancha = [...reservasDelDia]
+                  .filter((r) => r.cancha_id === cancha.id && r.estado !== 'cancelada')
+                  .sort((a, b) => new Date(a.fecha_inicio).getTime() - new Date(b.fecha_inicio).getTime());
+                const esColumnaAdmin = false;
 
                 return (
                   <div
                     key={cancha.id}
-                    onDragOver={(e) => {
-                      if (!dragCitaId) return;
-                      e.preventDefault();
-                      setDragOverColId(cancha.id);
-                    }}
-                    onDragLeave={() => {
-                      if (dragOverColId === cancha.id) setDragOverColId(null);
-                    }}
-                    onDrop={(e) => {
-                      e.preventDefault();
-                      const citaId = e.dataTransfer.getData('text/plain') || dragCitaId;
-                      setDragOverColId(null);
-                      setDragCitaId(null);
-                      if (citaId) void handleMoverCitaAColumna(citaId, cancha.id);
-                    }}
-                    className={`bg-white rounded-2xl border shadow-xs flex flex-col justify-between overflow-hidden transition-all ${
-                      esDropActivo ? 'border-[#2E5A44] ring-2 ring-[#90B083]/50 bg-[#F4F8F2]' : 'border-[#C5D6BE]'
-                    }`}
+                    className="bg-white rounded-2xl border border-[#C5D6BE] shadow-xs flex flex-col justify-between overflow-hidden"
                   >
-                    {/* Encabezado de la Especialista */}
+                    {/* Encabezado de la Manicurista */}
                     <div className="p-3.5 bg-gradient-to-r from-[#F5F8F4] to-[#E8F0E5] border-b border-[#C5D6BE] flex items-center justify-between">
                       <div className="flex items-center gap-2">
                         <div className="w-9 h-9 rounded-full bg-white border-2 border-[#C5D6BE] overflow-hidden flex items-center justify-center font-bold text-xs text-[#2E5A44] shrink-0 shadow-2xs">
                           {cancha.foto || FOTOS_EQUIPO_ADMIN[cancha.nombre.toLowerCase()] ? (
                             <img src={cancha.foto || FOTOS_EQUIPO_ADMIN[cancha.nombre.toLowerCase()]} alt={cancha.nombre} className="w-full h-full object-cover" />
                           ) : (
-                            <span>{idx === 0 ? '✨' : idx === 1 ? '🌸' : idx === 2 ? '💅' : '🌿'}</span>
+                            <span>💅</span>
                           )}
                         </div>
                         <div>
@@ -3694,7 +5651,7 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
                             {cancha.nombre}
                           </h3>
                           <span className="text-[10px] text-[#5A6B60]">
-                            Especialista
+                            {esColumnaAdmin ? 'Admin & Especialista' : 'Especialista'}
                           </span>
                         </div>
                       </div>
@@ -3703,8 +5660,26 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
                       </span>
                     </div>
 
-                    {/* Lista de Citas Asignadas a esta Manicurista */}
-                    <div className="p-3 space-y-2.5 flex-1 min-h-[220px]">
+                    {/* Lista de Citas Asignadas a esta Manicurista (clic en espacio vacío agenda cita) */}
+                    <div
+                      onClick={() => {
+                        if (esDomingoCerradoIso(fechaSeleccionada)) {
+                          mostrarNotificacionRealtime('⚠️ Los domingos regulares el spa está cerrado (excepto en diciembre)');
+                          return;
+                        }
+                        if (fechaSeleccionada < hoyStr) {
+                          mostrarNotificacionRealtime('⚠️ No es posible agendar citas en fechas pasadas');
+                          return;
+                        }
+                        abrirModalAgendar(cancha.id, undefined, fechaSeleccionada);
+                      }}
+                      className={`p-3 space-y-2.5 flex-1 min-h-[220px] transition-colors ${
+                        fechaSeleccionada >= hoyStr && !esDomingoCerradoIso(fechaSeleccionada)
+                          ? 'hover:bg-[#F5F8F4]/45 cursor-pointer'
+                          : ''
+                      }`}
+                      title={fechaSeleccionada >= hoyStr ? `Clic en un espacio vacío para agendar con ${cancha.nombre}` : undefined}
+                    >
                       {citasCancha.length === 0 ? (
                         <div className="text-center py-8 text-[#5A6B60] space-y-1">
                           <p className="text-xs font-semibold text-[#2E5A44]">Sin citas para este día</p>
@@ -3718,10 +5693,11 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
                           const { motivo: motivoBloqueo, por: bloqueadoPor } = obtenerDetalleBloqueo(cita);
                           const nombreClienta = obtenerNombreClienta(cita);
                           const servicioNombre = obtenerServicioCita(cita);
-                          const telLimpio = String(cita.clientes?.telefono_wa || '').replace(/\D/g, '');
+                          const rawTelLimpio = String(cita.clientes?.telefono_wa || '').replace(/\D/g, '');
+                          const telLimpio = rawTelLimpio.length >= 10 && rawTelLimpio.length < 14 ? rawTelLimpio : '';
 
-                          const inicioMs = new Date(normalizarIsoBogota(cita.fecha_inicio)).getTime();
-                          const finMs = cita.fecha_fin ? new Date(normalizarIsoBogota(cita.fecha_fin)).getTime() : inicioMs + 45 * 60000;
+                          const inicioMs = new Date(cita.fecha_inicio).getTime();
+                          const finMs = cita.fecha_fin ? new Date(cita.fecha_fin).getTime() : inicioMs + 45 * 60000;
                           const ahoraMs = ahora.getTime();
                           const esHoy = fechaSeleccionada === hoyStr;
                           const estaEnAtencion = esHoy && !esBloqueada && cita.estado !== 'completada' && cita.estado !== 'cancelada' && ahoraMs >= inicioMs && ahoraMs < finMs;
@@ -3729,16 +5705,7 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
                           return (
                             <div
                               key={cita.id}
-                              draggable={esAdmin && !esBloqueada}
-                              onDragStart={(e) => {
-                                setDragCitaId(cita.id);
-                                e.dataTransfer.setData('text/plain', cita.id);
-                                e.dataTransfer.effectAllowed = 'move';
-                              }}
-                              onDragEnd={() => {
-                                setDragCitaId(null);
-                                setDragOverColId(null);
-                              }}
+                              onClick={(e) => e.stopPropagation()}
                               onMouseEnter={(e) => abrirPopoverCita(cita, e)}
                               onMouseLeave={cerrarPopoverCita}
                               className={`p-2.5 rounded-xl border text-xs space-y-1.5 transition cursor-pointer hover:shadow-md hover:scale-[1.01] ${
@@ -3766,7 +5733,7 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
                                   ) : (
                                     <IconClock className="w-3 h-3 text-[#C5A059]" />
                                   )}
-                                  {horaInicio}{horaFin ? ` - ${horaFin}` : ''}
+                                  {formatearRangoHoras12(horaInicio, horaFin)}
                                 </span>
                                 {estaEnAtencion ? (
                                   <span className="inline-flex items-center gap-1 text-[9px] font-extrabold px-1.5 py-0.2 rounded-full bg-rose-100 text-rose-800 border border-rose-300 shadow-2xs animate-pulse">
@@ -3787,7 +5754,7 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
                                         : 'bg-[#E8F0E5] text-[#2E5A44] border-[#C5D6BE]'
                                     }`}
                                   >
-                                    {esBloqueada ? 'BLOQUEADO' : (cita.estado === 'pendiente_anticipo' || cita.estado === 'pendiente_pago') ? 'ABONO' : cita.estado.toUpperCase()}
+                                    {esBloqueada ? 'BLOQUEADO' : (cita.estado === 'pendiente_anticipo' || cita.estado === 'pendiente_pago') ? 'ABONO' : esPorConfirmar(cita) ? 'POR CONFIRMAR' : cita.estado.toUpperCase()}
                                   </span>
                                 )}
                               </div>
@@ -3825,7 +5792,7 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
                                         <a
                                           href={`https://wa.me/${telLimpio}?text=Hola%20${encodeURIComponent(
                                             nombreClienta
-                                          )},%20te%20saludamos%20de%20%C3%93palo%20Nails%20Spa%20respecto%20a%20tu%20cita%20de%20hoy.`}
+                                          )},%20te%20saludamos%20de%20JL%20M%C3%ADmate%20Nails%20respecto%20a%20tu%20cita%20de%20hoy.`}
                                           target="_blank"
                                           rel="noreferrer"
                                           onClick={(ev) => ev.stopPropagation()}
@@ -3897,8 +5864,11 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
               })}
             </div>
           )}
-        </div>
-      )}
+        </motion.div>
+      </div>
+    )}
+  </div>
+)}
 
         {/* ==================================================================== */}
         {/* CASO B: VISTA DE LA ADMINISTRADORA - PESTAÑA MÉTRICAS                 */}
@@ -3980,7 +5950,7 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
                   <div className="flex items-center gap-1 bg-[#F5F8F4] p-1 rounded-2xl border border-[#C5D6BE]">
                     {fechaSeleccionada !== hoyStr && (
                       <button
-                        onClick={() => setFechaSeleccionada(hoyStr)}
+                        onClick={() => irAFecha(hoyStr)}
                         className="px-2 py-1 rounded-xl text-xs font-semibold bg-white text-[#2E5A44] hover:bg-[#E8F0E5] border border-[#C5D6BE] transition cursor-pointer shadow-2xs"
                         title="Volver a la fecha actual"
                       >
@@ -3995,7 +5965,7 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
                       <IconChevronLeft className="w-3.5 h-3.5 stroke-[2.5]" />
                     </button>
                     <button
-                      onClick={() => setFechaSeleccionada(hoyStr)}
+                      onClick={() => irAFecha(hoyStr)}
                       className="px-2.5 py-1 rounded-xl text-xs font-bold bg-[#2E5A44] text-white shadow-2xs cursor-pointer min-w-[65px] text-center"
                     >
                       {etiquetaFechaRelativa}
@@ -4007,11 +5977,14 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
                     >
                       <IconChevronRight className="w-3.5 h-3.5 stroke-[2.5]" />
                     </button>
-                    <input
-                      type="date"
+                    <SelectorFechaOpalo
+                      variante="compacto"
+                      alignDropdown="right"
+                      permitirFechasPasadas={true}
+                      hoyStr={hoyStr}
                       value={fechaSeleccionada}
-                      onChange={(e) => setFechaSeleccionada(e.target.value)}
-                      className="px-2 py-1 bg-white border border-[#C5D6BE] rounded-xl text-xs font-bold text-[#1C2922] outline-none cursor-pointer hover:border-[#2E5A44] transition"
+                      onChange={(nuevaFecha) => irAFecha(nuevaFecha)}
+                      title="Seleccionar fecha de métricas"
                     />
                   </div>
                 )}
@@ -4027,7 +6000,7 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
                       <IconChevronLeft className="w-3.5 h-3.5 stroke-[2.5]" />
                     </button>
                     <button
-                      onClick={() => setFechaSeleccionada(hoyStr)}
+                      onClick={() => irAFecha(hoyStr)}
                       className="px-2.5 py-1 rounded-xl text-xs font-bold bg-[#2E5A44] text-white shadow-2xs cursor-pointer min-w-[75px] text-center"
                       title="Semana activa. Clic para volver a la actual"
                     >
@@ -4042,11 +6015,13 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
                     >
                       <IconChevronRight className="w-3.5 h-3.5 stroke-[2.5]" />
                     </button>
-                    <input
-                      type="date"
+                    <SelectorFechaOpalo
+                      variante="compacto"
+                      alignDropdown="right"
+                      permitirFechasPasadas={true}
+                      hoyStr={hoyStr}
                       value={fechaSeleccionada}
-                      onChange={(e) => setFechaSeleccionada(e.target.value)}
-                      className="px-2 py-1 bg-white border border-[#C5D6BE] rounded-xl text-xs font-bold text-[#1C2922] outline-none cursor-pointer hover:border-[#2E5A44] transition"
+                      onChange={(nuevaFecha) => irAFecha(nuevaFecha)}
                       title="Seleccionar fecha de la semana"
                     />
                   </div>
@@ -4072,11 +6047,11 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
                     >
                       <IconChevronRight className="w-3.5 h-3.5 stroke-[2.5]" />
                     </button>
-                    <input
-                      type="month"
+                    <SelectorMesOpalo
                       value={mesSeleccionado}
-                      onChange={(e) => setMesSeleccionado(e.target.value)}
-                      className="px-2 py-1 bg-white border border-[#C5D6BE] rounded-xl text-xs font-bold text-[#1C2922] outline-none cursor-pointer hover:border-[#2E5A44] transition"
+                      hoyStr={hoyStr}
+                      onChange={(nuevoMes) => setMesSeleccionado(nuevoMes)}
+                      title="Seleccionar mes de métricas"
                     />
                   </div>
                 )}
@@ -4173,7 +6148,7 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#E8F0E5]">
-                    {metricasSpa.porManicurista.map((m, i) => {
+                    {metricasSpa.porManicurista.map((m) => {
                       const pctParticipacion =
                         metricasSpa.ingresosTotales > 0
                           ? Math.round((m.ingresos / metricasSpa.ingresosTotales) * 100)
@@ -4184,7 +6159,7 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
                         <tr key={m.cancha.id} className="hover:bg-[#F5F8F4]/50 transition">
                           <td className="py-3 px-3 font-bold text-[#1C2922] flex items-center gap-2">
                             <span className="w-6 h-6 rounded-full bg-[#E8F0E5] text-[#2E5A44] flex items-center justify-center text-[10px]">
-                              {i === 0 ? '👑' : `M${i + 1}`}
+                              💅
                             </span>
                             <span>{m.cancha.nombre}</span>
                           </td>
@@ -4257,7 +6232,7 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
             <div className="bg-white rounded-2xl border border-[#C5D6BE] shadow-xs overflow-hidden space-y-3 p-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h3 className="font-bold text-sm text-[#1C2922] font-serif">
-                  Demanda por Servicio (Uñas, Cejas y Pestañas) ({modoMetricas === 'dia' ? 'Día' : modoMetricas === 'semana' ? 'Semana' : 'Mes'})
+                  Demanda por Servicio de Uñas ({modoMetricas === 'dia' ? 'Día' : modoMetricas === 'semana' ? 'Semana' : 'Mes'})
                 </h3>
                 <span className="text-[11px] text-[#5A6B60]">
                   {modoMetricas === 'dia' ? fechaLegible : modoMetricas === 'semana' ? etiquetaSemana : nombreMesLegible}
@@ -4371,98 +6346,71 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
                   <IconLock className="w-3.5 h-3.5 stroke-[2.5]" />
                   <span>Bloquear Mi Horario</span>
                 </button>
-                {(() => {
-                  const targetIdx = perfilesConIds.findIndex((p) => p.id === perfilActual.id) - 1;
-                  const canchaAsignada =
-                    canchas.find((c) => c.id === perfilActual.canchaId) ||
-                    (targetIdx >= 0 && targetIdx < canchas.length ? canchas[targetIdx] : undefined) ||
-                    canchas.find((c) => {
-                      const cNom = c.nombre.toLowerCase();
-                      const pNom = (perfilActual.canchaNombreMatch || perfilActual.nombre).toLowerCase();
-                      return cNom.includes(pNom) || pNom.includes(cNom);
-                    });
-
-                  const matchCanchaEspecialista = (r: Reserva) => {
-                    if (canchaAsignada && reservaCorrespondeACancha(r, canchaAsignada, targetIdx)) {
-                      return true;
-                    }
-                    if (perfilActual.canchaId && (r.cancha_id === perfilActual.canchaId || r.canchas?.id === perfilActual.canchaId)) {
-                      return true;
-                    }
-                    return false;
-                  };
-
-                  const citasHoy = citasClientesDelDia.filter(matchCanchaEspecialista).length;
-                  const bloqHoy = bloqueosDelDia.filter(matchCanchaEspecialista).length;
-                  const citasSem = citasClientesDeLaSemana.filter(matchCanchaEspecialista).length;
-                  const bloqSem = bloqueosDeLaSemana.filter(matchCanchaEspecialista).length;
-
-                  return (
-                    <span className="text-xs font-bold text-[#2E5A44] bg-white px-3 py-2 rounded-xl border border-[#C5D6BE] shadow-2xs">
-                      {vistaAgenda === 'dia' ? (
-                        <>
-                          {citasHoy} citas hoy
-                          {bloqHoy > 0 && (
-                            <span className="ml-1 text-amber-700 font-semibold">
-                              ({bloqHoy} bloq)
-                            </span>
-                          )}
-                        </>
-                      ) : (
-                        <>
-                          {citasSem} citas esta semana
-                          {bloqSem > 0 && (
-                            <span className="ml-1 text-amber-700 font-semibold">
-                              ({bloqSem} bloq)
-                            </span>
-                          )}
-                        </>
+                <span className="text-xs font-bold text-[#2E5A44] bg-white px-3 py-2 rounded-xl border border-[#C5D6BE] shadow-2xs">
+                  {vistaAgenda === 'dia' ? (
+                    <>
+                      {citasClientesDelDia.filter((r) => r.cancha_id === perfilActual.canchaId).length} citas hoy
+                      {bloqueosDelDia.filter((r) => r.cancha_id === perfilActual.canchaId).length > 0 && (
+                        <span className="ml-1 text-amber-700 font-semibold">
+                          ({bloqueosDelDia.filter((r) => r.cancha_id === perfilActual.canchaId).length} bloq)
+                        </span>
                       )}
-                    </span>
-                  );
-                })()}
+                    </>
+                  ) : (
+                    <>
+                      {citasClientesDeLaSemana.filter((r) => r.cancha_id === perfilActual.canchaId).length} citas esta semana
+                      {bloqueosDeLaSemana.filter((r) => r.cancha_id === perfilActual.canchaId).length > 0 && (
+                        <span className="ml-1 text-amber-700 font-semibold">
+                          ({bloqueosDeLaSemana.filter((r) => r.cancha_id === perfilActual.canchaId).length} bloq)
+                        </span>
+                      )}
+                    </>
+                  )}
+                </span>
               </div>
             </div>
 
             {/* VISTA SEGÚN MODO DÍA O SEMANA */}
-            {(() => {
-              const targetIdx = perfilesConIds.findIndex((p) => p.id === perfilActual.id) - 1;
-              const canchaAsignada =
-                canchas.find((c) => c.id === perfilActual.canchaId) ||
-                (targetIdx >= 0 && targetIdx < canchas.length ? canchas[targetIdx] : undefined) ||
-                canchas.find((c) => {
-                  const cNom = c.nombre.toLowerCase();
-                  const pNom = (perfilActual.canchaNombreMatch || perfilActual.nombre).toLowerCase();
-                  return cNom.includes(pNom) || pNom.includes(cNom);
-                });
+            {vistaAgenda === 'semana' ? (
+              renderVistaSemanal(
+                reservasDeLaSemana.filter((r) => r.cancha_id === perfilActual.canchaId && r.estado !== 'cancelada'),
+                false,
+                perfilActual.canchaId
+              )
+            ) : (
+              <div
+                onTouchStart={handleTouchStartDia}
+                onTouchEnd={handleTouchEndDia}
+                className="touch-pan-y space-y-2 overflow-hidden"
+              >
+                {/* Indicador táctil para celular */}
+                <div className="sm:hidden px-3 py-1 bg-[#F5F8F4] border border-[#C5D6BE] rounded-xl text-[10px] text-[#2E5A44] font-medium flex items-center justify-center gap-1.5 select-none">
+                  <span>↔️</span>
+                  <span>Desliza a la izquierda o derecha para cambiar de día</span>
+                </div>
 
-              const effectiveCanchaId = canchaAsignada?.id || perfilActual.canchaId;
+                <motion.div
+                  key={`esp-dia-${fechaSeleccionada}`}
+                  initial={{ x: direccionSlide * 60, opacity: 0.3 }}
+                  animate={{ x: 0, opacity: 1 }}
+                  transition={{ type: 'spring', stiffness: 360, damping: 28 }}
+                >
+                  {/* TIMELINE DIARIO CRONOLÓGICO DE LA MANICURISTA CON LÍNEA ROJA EN TIEMPO REAL */}
+                  {(() => {
+                    const misCitas = [...reservasDelDia]
+                      .filter((r) => r.cancha_id === perfilActual.canchaId && r.estado !== 'cancelada')
+                      .sort((a, b) => new Date(a.fecha_inicio).getTime() - new Date(b.fecha_inicio).getTime());
 
-              const matchCanchaEspecialista = (r: Reserva) => {
-                if (canchaAsignada && reservaCorrespondeACancha(r, canchaAsignada, targetIdx)) {
-                  return true;
-                }
-                if (perfilActual.canchaId && (r.cancha_id === perfilActual.canchaId || r.canchas?.id === perfilActual.canchaId)) {
-                  return true;
-                }
-                return false;
-              };
-
-              return vistaAgenda === 'semana' ? (
-                renderVistaSemanal(
-                  reservasDeLaSemana.filter((r) => matchCanchaEspecialista(r) && r.estado !== 'cancelada'),
-                  false,
-                  effectiveCanchaId
-                )
-              ) : (
-                renderTimelineManicurista(
-                  reservasDelDia.filter((r) => matchCanchaEspecialista(r) && r.estado !== 'cancelada'),
-                  perfilActual.nombre,
-                  effectiveCanchaId,
-                  false
-                )
-              );
-            })()}
+                    return renderTimelineManicurista(
+                      misCitas,
+                      perfilActual.nombre,
+                      perfilActual.canchaId,
+                      true
+                    );
+                  })()}
+                </motion.div>
+              </div>
+            )}
 
             {/* Aviso de permisos */}
             <div className="bg-[#F5F8F4] border border-[#C5D6BE] rounded-xl p-3 text-xs text-[#5A6B60] text-center">
@@ -4473,10 +6421,10 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
       </main>
 
       {/* ==================================================================== */}
-      {/* MODAL EXCLUSIVO DE LA ADMIN: AGENDAR CITA CON MENÚS DESPLEGABLES     */}
+      {/* MODAL: AGENDAR CITA CON MENÚS DESPLEGABLES (ADMIN Y MANICURISTAS)     */}
       {/* ==================================================================== */}
       <AgendarCitaModal
-        abierto={esAdmin && modalAgendarAbierto}
+        abierto={modalAgendarAbierto}
         onClose={() => setModalAgendarAbierto(false)}
         onSubmit={handleCrearCitaAdmin}
         canchas={canchas}
@@ -4502,6 +6450,7 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
         menuHoraAbierto={menuHoraAbierto}
         setMenuHoraAbierto={setMenuHoraAbierto}
         horasDisponiblesAgendarAdmin={horasDisponiblesAgendarAdmin}
+        horasConTraslapeAdmin={horasConTraslapeAdmin}
         agendarNombre={agendarNombre}
         setAgendarNombre={setAgendarNombre}
         agendarTelefono={agendarTelefono}
@@ -4541,37 +6490,16 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
         guardandoBloqueo={guardandoBloqueo}
       />
 
-      {/* Toast feedback para swipe y drag & drop */}
-      {avisoSwipe && (
-        <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-[60] px-4 py-2 rounded-full bg-[#243320] text-white text-xs font-semibold shadow-xl pointer-events-none">
-          {avisoSwipe}
-        </div>
-      )}
-
       {/* ==================================================================== */}
-      {/* MODAL CONFIGURACIÓN COMPLETA DEL SPA (SIN VALORES QUEMADOS)           */}
+      {/* MODAL CONFIGURACIÓN DE HORARIOS, ANTICIPOS & CUENTAS                  */}
       {/* ==================================================================== */}
-      <ConfiguracionSpaModal
+      <ConfigAnticipoModal
         abierto={modalConfigAnticipoAbierto}
         onClose={() => setModalConfigAnticipoAbierto(false)}
-        config={spaConfigFull}
-        onSaveConfig={handleGuardarSpaConfigFull}
-        especialistas={canchas}
-        servicios={servicios}
-        onRefreshDatos={async () => {
-          await cargarSpaConfigFull();
-          if (typeof cargarInfoSpa === 'function') await cargarInfoSpa();
-          await cargarReservas();
-        }}
-      />
-
-      {/* ==================================================================== */}
-      {/* MODAL VINCULACIÓN WHATSAPP (BAILEYS V7 - SOLO SALIENTES)              */}
-      {/* ==================================================================== */}
-      <WhatsAppVinculacionModal
-        isOpen={modalWhatsAppAbierto}
-        onClose={() => setModalWhatsAppAbierto(false)}
-        onStatusChange={(conectado) => setWhatsappConectado(conectado)}
+        configAnticipo={configAnticipo}
+        setConfigAnticipo={setConfigAnticipo}
+        onSubmit={handleGuardarConfigAnticipo}
+        guardando={guardandoConfigAnticipo}
       />
 
             {/* ==================================================================== */}
@@ -4696,28 +6624,35 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
       {/* ============================================================================ */}
       {/* VIEW EMERGENTE (POPOVER FLOTANTE) AL PASAR EL MOUSE POR ENCIMA DE UNA CITA    */}
       {/* ============================================================================ */}
-      <DetalleCitaPopover
-        popoverCita={popoverCita}
-        onMouseEnter={mantenerPopoverCita}
-        onMouseLeave={cerrarPopoverCita}
-        esAdmin={esAdmin}
-        perfilActual={perfilActual}
-        canchas={canchas}
-        ahora={ahora}
-        obtenerHoraMinutosBogota={obtenerHoraMinutosBogota}
-        obtenerDuracionMinutosCita={obtenerDuracionMinutosCita}
-        obtenerDetalleBloqueo={obtenerDetalleBloqueo}
-        obtenerNombreClienta={obtenerNombreClienta}
-        obtenerServicioCita={obtenerServicioCita}
-        handleDesbloquearHorario={handleDesbloquearHorario}
-        handleAprobarAnticipo={handleAprobarAnticipo}
-        handleRechazarAnticipo={handleRechazarAnticipo}
-        handleCambiarEstado={handleCambiarEstado}
-        procesandoAccionAnticipo={procesandoAccionAnticipo}
-        onClose={() => setPopoverCita(null)}
-        onAbrirModalAdicional={abrirModalAdicional}
-        onEliminarAdicional={handleEliminarAdicional}
-      />
+      <div ref={popoverWrapperRef}>
+        <DetalleCitaPopover
+          popoverCita={popoverCita}
+          onMouseEnter={mantenerPopoverCita}
+          onMouseLeave={cerrarPopoverCita}
+          esAdmin={esAdmin}
+          perfilActual={perfilActual}
+          canchas={canchas}
+          ahora={ahora}
+          obtenerHoraMinutosBogota={obtenerHoraMinutosBogota}
+          obtenerDuracionMinutosCita={obtenerDuracionMinutosCita}
+          obtenerDetalleBloqueo={obtenerDetalleBloqueo}
+          obtenerNombreClienta={obtenerNombreClienta}
+          obtenerServicioCita={obtenerServicioCita}
+          handleDesbloquearHorario={handleDesbloquearHorario}
+          handleAprobarAnticipo={handleAprobarAnticipo}
+          handleRechazarAnticipo={handleRechazarAnticipo}
+          handleCambiarEstado={handleCambiarEstado}
+          procesandoAccionAnticipo={procesandoAccionAnticipo}
+          onClose={() => setPopoverCita(null)}
+          onAbrirModalAdicional={abrirModalAdicional}
+          onEliminarAdicional={handleEliminarAdicional}
+          obtenerHorariosDisponiblesCita={obtenerHorariosDisponiblesCitaPopover}
+          onCambiarHoraCita={handleCambiarHoraCitaPopover}
+          onCambioModoEdicionHora={(activo) => {
+            popoverEditandoHoraRef.current = activo;
+          }}
+        />
+      </div>
 
       {/* Modal para Añadir Servicio Adicional (Decorados, etc.) */}
       <ModalAgregarAdicional
@@ -4729,6 +6664,28 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
         obtenerNombreClienta={obtenerNombreClienta}
         obtenerServicioCita={obtenerServicioCita}
       />
+
+      {/* Modal de Vinculación y Código QR de WhatsApp */}
+      <WhatsAppVinculacionModal
+        isOpen={modalWhatsAppAbierto}
+        onClose={() => setModalWhatsAppAbierto(false)}
+        onStatusChange={(conectado) => setWhatsappConectado(conectado)}
+      />
+
+      {/* Indicador Flotante de Deslizamiento (Swipe Táctil en Móvil) */}
+      <AnimatePresence>
+        {feedbackSwipe && (
+          <motion.div
+            initial={{ opacity: 0, y: -16, scale: 0.95 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: -16, scale: 0.95 }}
+            className="fixed top-16 sm:top-20 left-1/2 -translate-x-1/2 z-50 bg-gradient-to-r from-[#2E5A44] to-[#C5A059] text-white text-xs font-bold px-4 py-2 rounded-full shadow-2xl border border-rose-300 pointer-events-none flex items-center gap-1.5"
+          >
+            <span>✨</span>
+            <span>{feedbackSwipe}</span>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
     </div>
   );

@@ -1,5 +1,7 @@
 import React from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
+import { SelectorFechaOpalo } from './SelectorFechaOpalo';
+import { formatearHora12 } from '../../utils/formatoHora';
 import {
   IconLock,
   IconX,
@@ -157,7 +159,7 @@ export const BloquearHorarioModal: React.FC<BloquearHorarioModalProps> = ({
                           )}
                         </div>
 
-                        {canchas.map((c, i) => {
+                        {canchas.map((c) => {
                           const estaSel = c.id === bloquearManicuristaId;
                           return (
                             <div
@@ -173,9 +175,7 @@ export const BloquearHorarioModal: React.FC<BloquearHorarioModalProps> = ({
                               }`}
                             >
                               <div className="flex items-center gap-2">
-                                <span className="w-5 h-5 rounded-full bg-white border border-[#C5D6BE] flex items-center justify-center text-[10px]">
-                                  {i === 0 ? '👑' : `M${i + 1}`}
-                                </span>
+                                <span className="w-5 h-5 rounded-full bg-white border border-[#C5D6BE] flex items-center justify-center text-[10px]">💅</span>
                                 <span>{c.nombre}</span>
                               </div>
                               {estaSel && <IconCheck className="w-4 h-4 text-[#2E5A44]" />}
@@ -201,15 +201,20 @@ export const BloquearHorarioModal: React.FC<BloquearHorarioModalProps> = ({
                 </div>
               )}
 
-              {/* 2. FECHA DEL BLOQUEO */}
+              {/* 2. FECHA DEL BLOQUEO (CON CALENDARIO ÓPALO NAILS SPA) */}
               <div>
-                <label className="font-bold text-[#5A6B60] block mb-1">Fecha</label>
-                <input
-                  type="date"
-                  min={hoyStr}
+                <div className="flex items-center justify-between mb-1">
+                  <label className="font-bold text-[#5A6B60] block">Fecha</label>
+                  <span className="text-[10px] text-[#C5A059] font-medium">
+                    Toca para cambiar de día
+                  </span>
+                </div>
+                <SelectorFechaOpalo
                   value={bloquearFecha}
-                  onChange={(e) => {
-                    const nuevaFecha = e.target.value;
+                  hoyStr={hoyStr}
+                  mostrarPildorasRapidas={true}
+                  onOpen={() => setMenuBloquearManiAbierto(false)}
+                  onChange={(nuevaFecha) => {
                     if (nuevaFecha < hoyStr) return;
                     setBloquearFecha(nuevaFecha);
                     setBloquearHorasSeleccionadas((prev) => {
@@ -223,8 +228,6 @@ export const BloquearHorarioModal: React.FC<BloquearHorarioModalProps> = ({
                       });
                     });
                   }}
-                  className="w-full px-3 py-2 bg-[#F5F8F4] border border-[#C5D6BE] rounded-xl font-bold text-[#1C2922] outline-none cursor-pointer hover:border-[#2E5A44]"
-                  required
                 />
               </div>
 
@@ -285,7 +288,7 @@ export const BloquearHorarioModal: React.FC<BloquearHorarioModalProps> = ({
                       >
                         <div className="flex items-center gap-1">
                           <IconClock className="w-3 h-3 opacity-75" />
-                          <span>{h}</span>
+                          <span>{formatearHora12(h)}</span>
                         </div>
                         {yaPasada ? (
                           <span className="text-[9px] font-sans font-bold text-slate-400 uppercase tracking-tighter">
@@ -296,8 +299,15 @@ export const BloquearHorarioModal: React.FC<BloquearHorarioModalProps> = ({
                             Ocupada
                           </span>
                         ) : estaMarcada ? (
-                          <IconCheck className="w-3.5 h-3.5 stroke-[3]" />
-                        ) : null}
+                          <span className="flex items-center gap-0.5 text-[9px] font-sans font-bold">
+                            <IconCheck className="w-3 h-3 stroke-[3]" />
+                            <span>1 hora</span>
+                          </span>
+                        ) : (
+                          <span className="text-[9px] font-sans text-[#5A6B60]/70">
+                            1 hora
+                          </span>
+                        )}
                       </button>
                     );
                   })}

@@ -449,13 +449,28 @@ export class BaileysService {
     }
   }
 
+  public static async detenerPorApagado(): Promise<void> {
+    this.isShuttingDown = true;
+    if (this.reconectarTimeout) {
+      clearTimeout(this.reconectarTimeout);
+      this.reconectarTimeout = null;
+    }
+    this.limpiarSocketActual();
+    await InstanceLockService.release().catch(() => {});
+  }
+
   public static getEstado() {
     const user = this.socket?.user?.id ? jidNormalizedUser(this.socket.user.id) : null;
+    const wsAbierto = this.statusConexion === 'CONECTADO' && !!this.socket;
     return {
       status: this.statusConexion,
       tieneQr: !!this.qrCode,
       qr: this.qrCode,
       usuarioConectado: user,
+      wsAbierto,
+      ultimoPingOkHaceSeg: wsAbierto ? 0 : null,
+      ultimoEventoHaceSeg: null as number | null,
+      uptimeConexionSeg: wsAbierto ? Math.round(process.uptime()) : 0,
       modoSoloSalientes: true,
       versionBaileys: '7.x',
       descripcionModo: 'Solo envío de confirmaciones y recordatorios de citas (sin respuestas automáticas).',

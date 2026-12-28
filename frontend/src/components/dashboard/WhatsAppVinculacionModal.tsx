@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
+import { obtenerHeadersStaff } from '../../utils/security';
 import {
   IconBrandWhatsapp,
   IconX,
@@ -46,7 +47,7 @@ export const WhatsAppVinculacionModal: React.FC<Props> = ({
     if (!silencioso) setCargando(true);
     setErrorFetch(null);
     try {
-      const res = await fetch(`/api/baileys/status?_t=${Date.now()}`);
+      const res = await fetch(`/api/baileys/status?_t=${Date.now()}`, { headers: obtenerHeadersStaff() });
       if (!res.ok) throw new Error('Error de conexión con el servidor');
       const json: WhatsAppStatusData = await res.json();
       setData(json);
@@ -81,7 +82,7 @@ export const WhatsAppVinculacionModal: React.FC<Props> = ({
     }
     setProcesandoRelink(true);
     try {
-      await fetch('/api/baileys/relink', { method: 'POST' });
+      await fetch('/api/baileys/relink', { method: 'POST', headers: obtenerHeadersStaff() });
       setTimeout(() => consultarEstado(false), 1500);
     } catch (e) {
       console.error('Error desvinculando WhatsApp:', e);

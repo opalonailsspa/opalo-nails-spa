@@ -1,5 +1,9 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
+import { SelectorFechaOpalo } from './SelectorFechaOpalo';
+import { supabase } from '../../config/supabase';
+import { formatearHora12 } from '../../utils/formatoHora';
+import { esTarifaDesdeDiciembre, obtenerPrecioServicioParaFecha } from '../../utils/tarifas';
 import {
   IconX,
   IconClock,
@@ -7,7 +11,47 @@ import {
   IconChevronDown,
   IconAlertCircle,
   IconLoader2,
+  IconSparkles,
+  IconPhone,
 } from '@tabler/icons-react';
+
+interface OpcionClienteMatch {
+  id: string;
+  nombre: string;
+  telefonoLocal: string;
+  telefonoVisual: string;
+}
+
+const normalizarTextoCliente = (texto: string) =>
+  texto
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim();
+
+const normalizarTelefonoLocal = (telefono: string) => {
+  const digits = telefono.replace(/\D/g, '');
+  if (digits.length === 12 && digits.startsWith('573')) {
+    return digits.substring(2);
+  }
+  return digits;
+};
+
+const esIdentificadorLid = (telefono: string): boolean => {
+  const raw = String(telefono || '').trim().toLowerCase();
+  if (!raw) return false;
+  if (raw.startsWith('lid:') || raw.endsWith('@lid')) return true;
+  const digits = raw.split('@')[0].replace(/\D/g, '');
+  return digits.length >= 14;
+};
+
+const formatearTelefonoVisual = (telLocal: string) => {
+  if (telLocal.length === 10) {
+    return `${telLocal.slice(0, 3)} ${telLocal.slice(3, 6)} ${telLocal.slice(6)}`;
+  }
+  return telLocal;
+};
 
 export interface AgendarCitaModalProps {
   abierto: boolean;
@@ -20,6 +64,7 @@ export interface AgendarCitaModalProps {
     categoria: string;
     duracion: number;
     precio: number;
+    precioDiciembre?: number;
     descripcion?: string;
   }>;
   agendarManicuristaId: string;
@@ -37,6 +82,7 @@ export interface AgendarCitaModalProps {
     categoria: string;
     duracion: number;
     precio: number;
+    precioDiciembre?: number;
   };
   // Servicios extras adicionales
   agendarServiciosExtrasIds: number[];
@@ -51,6 +97,7 @@ export interface AgendarCitaModalProps {
   menuHoraAbierto: boolean;
   setMenuHoraAbierto: (open: boolean) => void;
   horasDisponiblesAgendarAdmin: string[];
+  horasConTraslapeAdmin?: Set<string>;
   agendarNombre: string;
   setAgendarNombre: (n: string) => void;
   agendarTelefono: string;
@@ -86,6 +133,7 @@ export const AgendarCitaModal: React.FC<AgendarCitaModalProps> = ({
   menuHoraAbierto,
   setMenuHoraAbierto,
   horasDisponiblesAgendarAdmin,
+  horasConTraslapeAdmin,
   agendarNombre,
   setAgendarNombre,
   agendarTelefono,
@@ -94,6 +142,172 @@ export const AgendarCitaModal: React.FC<AgendarCitaModalProps> = ({
   guardandoCita,
 }) => {
   const [menuExtrasAbierto, setMenuExtrasAbierto] = useState(false);
+  const [buscandoCliente, setBuscandoCliente] = useState(false);
+  const [clienteEncontrado, setClienteEncontrado] = useState<OpcionClienteMatch | null>(null);
+  const [clientaSoloLid, setClientaSoloLid] = useState<string | null>(null);
+  const [opcionesClientes, setOpcionesClientes] = useState<OpcionClienteMatch[]>([]);
+  const [esCoincidenciaExactaMultiple, setEsCoincidenciaExactaMultiple] = useState(false);
+  const ultimoNombreBuscado = useRef<string>('');
+
+  // Resetear estados al cerrar modal
+  useEffect(() => {
+    if (!abierto) {
+      setClienteEncontrado(null);
+      setClientaSoloLid(null);
+      setOpcionesClientes([]);
+      setEsCoincidenciaExactaMultiple(false);
+      setBuscandoCliente(false);
+      ultimoNombreBuscado.current = '';
+    }
+  }, [abierto]);
+
+  const seleccionarOpcionCliente = (opcion: OpcionClienteMatch) => {
+    ultimoNombreBuscado.current = normalizarTextoCliente(opcion.nombre);
+    setAgendarNombre(opcion.nombre);
+    setAgendarTelefono(opcion.telefonoLocal);
+    setClienteEncontrado(opcion);
+    setClientaSoloLid(null);
+    setOpcionesClientes([]);
+    setEsCoincidenciaExactaMultiple(false);
+  };
+
+  // Asociación automática de nombre -> teléfono(s) en la base de datos (solo en vista de administradoras y especialistas)
+  useEffect(() => {
+    if (!abierto) return;
+    const raw = agendarNombre.trim();
+    const nombreNorm = normalizarTextoCliente(raw);
+
+    if (nombreNorm.length < 2) {
+      setClienteEncontrado(null);
+      setClientaSoloLid(null);
+      setOpcionesClientes([]);
+      setEsCoincidenciaExactaMultiple(false);
+      setBuscandoCliente(false);
+      ultimoNombreBuscado.current = '';
+      return;
+    }
+
+    if (ultimoNombreBuscado.current === nombreNorm) return;
+
+    let cancelado = false;
+
+    const timer = setTimeout(async () => {
+      ultimoNombreBuscado.current = nombreNorm;
+      setBuscandoCliente(true);
+      try {
+        // Escapar comodines de LIKE/ILIKE para evitar coincidencias accidentales
+        const terminoSeguro = raw.replace(/[%_]/g, '\\$&');
+        const { data } = await supabase
+          .from('clientes')
+          .select('id, nombre, telefono_wa')
+          .ilike('nombre', `%${terminoSeguro}%`)
+          .order('nombre', { ascending: true })
+          .limit(40);
+
+        if (cancelado) return;
+
+        let filas = Array.isArray(data) ? data : [];
+
+        // Respaldo tolerante a tildes/acentos si la búsqueda directa ILIKE no devuelve resultados
+        if (filas.length === 0) {
+          const { data: todosClientes } = await supabase
+            .from('clientes')
+            .select('id, nombre, telefono_wa')
+            .order('nombre', { ascending: true })
+            .limit(1000);
+
+          if (cancelado) return;
+
+          if (Array.isArray(todosClientes)) {
+            filas = todosClientes.filter((row) =>
+              normalizarTextoCliente(row.nombre || '').includes(nombreNorm)
+            );
+          }
+        }
+        const vistosPorTel = new Set<string>();
+        const coincidenciasValidas: OpcionClienteMatch[] = [];
+        const coincidenciasSoloLid: string[] = [];
+
+        for (const row of filas) {
+          const nombreLimpio = (row.nombre || '').trim();
+          const rawTelDb = String(row.telefono_wa || '');
+          if (!nombreLimpio) continue;
+
+          if (esIdentificadorLid(rawTelDb)) {
+            coincidenciasSoloLid.push(nombreLimpio);
+            continue;
+          }
+
+          const telLocal = normalizarTelefonoLocal(rawTelDb);
+          if (telLocal.length < 10 || telLocal.length > 13) continue;
+
+          if (vistosPorTel.has(telLocal)) continue;
+          vistosPorTel.add(telLocal);
+
+          coincidenciasValidas.push({
+            id: String(row.id),
+            nombre: nombreLimpio,
+            telefonoLocal: telLocal,
+            telefonoVisual: formatearTelefonoVisual(telLocal),
+          });
+        }
+
+        // Si existen coincidencias exactas por ese nombre, filtrar estrictamente solo las asociadas a ese nombre
+        const exactos = coincidenciasValidas.filter(
+          (c) => normalizarTextoCliente(c.nombre) === nombreNorm
+        );
+
+        if (exactos.length === 1) {
+          const unico = exactos[0];
+          setClienteEncontrado(unico);
+          setClientaSoloLid(null);
+          setOpcionesClientes([]);
+          setEsCoincidenciaExactaMultiple(false);
+          setAgendarTelefono(unico.telefonoLocal);
+        } else if (exactos.length > 1) {
+          // Mismo nombre con múltiples números distintos: mostrar todas las opciones asociadas solo a ese nombre
+          setClienteEncontrado(null);
+          setClientaSoloLid(null);
+          setOpcionesClientes(exactos);
+          setEsCoincidenciaExactaMultiple(true);
+        } else if (coincidenciasValidas.length > 0) {
+          // Coincidencias parciales mientras escribe: mostrar sugerencias seleccionables
+          setClienteEncontrado(null);
+          setClientaSoloLid(null);
+          setOpcionesClientes(coincidenciasValidas);
+          setEsCoincidenciaExactaMultiple(false);
+        } else {
+          const exactoSoloLid = coincidenciasSoloLid.find(
+            (n) => normalizarTextoCliente(n) === nombreNorm
+          );
+          setClienteEncontrado(null);
+          setOpcionesClientes([]);
+          setEsCoincidenciaExactaMultiple(false);
+          setClientaSoloLid(exactoSoloLid || null);
+          if (exactoSoloLid && esIdentificadorLid(agendarTelefono)) {
+            setAgendarTelefono('');
+          }
+        }
+      } catch (err) {
+        if (!cancelado) {
+          console.error('Error buscando clienta por nombre:', err);
+          setClienteEncontrado(null);
+          setClientaSoloLid(null);
+          setOpcionesClientes([]);
+          setEsCoincidenciaExactaMultiple(false);
+        }
+      } finally {
+        if (!cancelado) {
+          setBuscandoCliente(false);
+        }
+      }
+    }, 300);
+
+    return () => {
+      cancelado = true;
+      clearTimeout(timer);
+    };
+  }, [abierto, agendarNombre, setAgendarTelefono]);
 
   return (
     <AnimatePresence>
@@ -115,7 +329,7 @@ export const AgendarCitaModal: React.FC<AgendarCitaModalProps> = ({
                     Agendar Cita en el Spa
                   </h3>
                   <p className="text-[11px] text-[#5A6B60]">
-                    Acceso exclusivo Administradora
+                    Registro rápido de cita en cabina
                   </p>
                 </div>
               </div>
@@ -146,14 +360,14 @@ export const AgendarCitaModal: React.FC<AgendarCitaModalProps> = ({
                 >
                   <span className="flex items-center gap-2">
                     {(() => {
-                      const foto = manicuristaSeleccionadaForm && (manicuristaSeleccionadaForm as any).foto;
+                      const foto = manicuristaSeleccionadaForm ? (manicuristaSeleccionadaForm as any).foto || null : null;
                       return foto ? (
                         <img src={foto} alt={manicuristaSeleccionadaForm?.nombre} className="w-6 h-6 rounded-full object-cover border border-[#C5D6BE]" />
                       ) : (
                         <span className="w-5 h-5 rounded-full bg-[#E8F0E5] text-[#2E5A44] flex items-center justify-center text-[10px]">💅</span>
                       );
                     })()}
-                    <span>{manicuristaSeleccionadaForm?.nombre || 'Seleccionar Especialista'}</span>
+                    <span>{manicuristaSeleccionadaForm?.nombre || 'Seleccionar Manicurista'}</span>
                   </span>
                   <IconChevronDown
                     className={`w-4 h-4 text-[#2E5A44] transition-transform ${
@@ -170,7 +384,7 @@ export const AgendarCitaModal: React.FC<AgendarCitaModalProps> = ({
                       exit={{ opacity: 0, y: -4 }}
                       className="absolute left-0 right-0 top-full mt-1 z-30 bg-white border border-[#C5D6BE] rounded-2xl shadow-xl p-1.5 space-y-1"
                     >
-                      {canchas.map((c, i) => {
+                      {canchas.map((c) => {
                         const estaSel = c.id === agendarManicuristaId;
                         return (
                           <div
@@ -187,11 +401,11 @@ export const AgendarCitaModal: React.FC<AgendarCitaModalProps> = ({
                           >
                             <div className="flex items-center gap-2.5">
                               {(() => {
-                                const foto = (c as any).foto;
+                                const foto = (c as any).foto || null;
                                 return foto ? (
                                   <img src={foto} alt={c.nombre} className="w-6 h-6 rounded-full object-cover border border-[#C5D6BE] shrink-0" />
                                 ) : (
-                                  <span className="w-6 h-6 rounded-full bg-[#E8F0E5] text-[#2E5A44] text-[10px] flex items-center justify-center font-bold shrink-0">{i === 0 ? '👑' : `E${i + 1}`}</span>
+                                  <span className="w-6 h-6 rounded-full bg-[#E8F0E5] text-[#2E5A44] text-[10px] flex items-center justify-center font-bold shrink-0">💅</span>
                                 );
                               })()}
                               <span className="text-xs font-semibold">{c.nombre}</span>
@@ -223,7 +437,7 @@ export const AgendarCitaModal: React.FC<AgendarCitaModalProps> = ({
                   <div className="truncate pr-2">
                     <span>{servicioSeleccionadoForm?.nombre || 'Seleccionar Servicio'}</span>
                     <span className="text-[11px] font-mono text-[#2E5A44] ml-2">
-                      (${servicioSeleccionadoForm?.precio.toLocaleString('es-CO')} · {servicioSeleccionadoForm?.duracion} min)
+                      (${obtenerPrecioServicioParaFecha(servicioSeleccionadoForm, agendarFecha).toLocaleString('es-CO')} · {servicioSeleccionadoForm?.duracion} min)
                     </span>
                   </div>
                   <IconChevronDown
@@ -266,7 +480,7 @@ export const AgendarCitaModal: React.FC<AgendarCitaModalProps> = ({
                             </div>
                             <div className="flex items-center gap-2">
                               <span className="font-mono font-bold text-[#2E5A44]">
-                                ${s.precio.toLocaleString('es-CO')}
+                                ${obtenerPrecioServicioParaFecha(s, agendarFecha).toLocaleString('es-CO')}
                               </span>
                               {estaSel && <IconCheck className="w-4 h-4 text-[#2E5A44]" />}
                             </div>
@@ -296,7 +510,7 @@ export const AgendarCitaModal: React.FC<AgendarCitaModalProps> = ({
                       <span className="inline-flex items-center gap-1.5 px-3 py-1 bg-white text-[#1C2922] border border-[#C5D6BE] rounded-full text-xs font-semibold shadow-2xs">
                         <span>✨ {servicioSeleccionadoForm.nombre}</span>
                         <span className="font-mono text-[11px] text-[#5A6B60]">
-                          ({servicioSeleccionadoForm.duracion}m · ${servicioSeleccionadoForm.precio.toLocaleString('es-CO')})
+                          ({servicioSeleccionadoForm.duracion}m · ${obtenerPrecioServicioParaFecha(servicioSeleccionadoForm, agendarFecha).toLocaleString('es-CO')})
                         </span>
                       </span>
                     )}
@@ -309,7 +523,7 @@ export const AgendarCitaModal: React.FC<AgendarCitaModalProps> = ({
                         >
                           <span className="font-bold">+ {extra.nombre}</span>
                           <span className="font-mono text-[10px] text-[#2E5A44]/80">
-                            (+{extra.duracion}m · +${extra.precio.toLocaleString('es-CO')})
+                            (+{extra.duracion}m · +${obtenerPrecioServicioParaFecha(extra, agendarFecha).toLocaleString('es-CO')})
                           </span>
                           <button
                             type="button"
@@ -339,7 +553,7 @@ export const AgendarCitaModal: React.FC<AgendarCitaModalProps> = ({
                   className={`w-full py-2.5 px-3 rounded-xl font-bold text-xs sm:text-sm transition-all flex items-center justify-center gap-2 shadow-2xs cursor-pointer border ${
                     menuExtrasAbierto
                       ? 'bg-[#2E5A44] text-white border-[#2E5A44]'
-                      : 'bg-white hover:bg-[#E8F0E5] text-[#2E5A44] border-[#C5D6BE] hover:border-[#2E5A44]'
+                      : 'bg-white hover:bg-[#F0F5EE] text-[#2E5A44] border-[#C5D6BE] hover:border-[#2E5A44]'
                   }`}
                 >
                   <span className="text-base leading-none font-extrabold">+</span>
@@ -387,7 +601,7 @@ export const AgendarCitaModal: React.FC<AgendarCitaModalProps> = ({
                               </div>
                               <div className="flex items-center gap-2">
                                 <span className="font-mono font-bold text-xs text-[#2E5A44]">
-                                  +${s.precio.toLocaleString('es-CO')}
+                                  +${obtenerPrecioServicioParaFecha(s, agendarFecha).toLocaleString('es-CO')}
                                 </span>
                                 <span
                                   className={`w-5 h-5 rounded-full flex items-center justify-center text-xs ${
@@ -407,15 +621,25 @@ export const AgendarCitaModal: React.FC<AgendarCitaModalProps> = ({
                 </AnimatePresence>
               </div>
 
-              {/* 3. FECHA Y HORA (CON MENÚ ELEGANTE DE HORA) */}
-              <div className="grid grid-cols-2 gap-2">
+              {/* 3. FECHA Y HORA (CON CALENDARIO Y MENÚ ELEGANTE ÓPALO NAILS SPA) */}
+              <div className="space-y-3">
                 <div>
-                  <label className="font-bold text-[#5A6B60] block mb-1">Fecha</label>
-                  <input
-                    type="date"
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="font-bold text-[#5A6B60] block">Fecha</label>
+                    <span className="text-[10px] text-[#C5A059] font-medium">
+                      Toca para cambiar de día
+                    </span>
+                  </div>
+                  <SelectorFechaOpalo
                     value={agendarFecha}
-                    onChange={(e) => setAgendarFecha(e.target.value)}
-                    className="w-full px-3 py-2 bg-[#F5F8F4] border border-[#C5D6BE] rounded-xl font-bold text-[#1C2922] outline-none cursor-pointer"
+                    onChange={(nuevaFecha) => setAgendarFecha(nuevaFecha)}
+                    mostrarPildorasRapidas={true}
+                    onOpen={() => {
+                      setMenuManiAbierto(false);
+                      setMenuServicioAbierto(false);
+                      setMenuHoraAbierto(false);
+                      setMenuExtrasAbierto(false);
+                    }}
                   />
                 </div>
 
@@ -430,14 +654,19 @@ export const AgendarCitaModal: React.FC<AgendarCitaModalProps> = ({
                       setMenuServicioAbierto(false);
                       setMenuExtrasAbierto(false);
                     }}
-                    className="w-full px-3 py-2 bg-[#F5F8F4] border border-[#C5D6BE] hover:border-[#2E5A44] rounded-xl font-bold text-[#1C2922] flex items-center justify-between transition cursor-pointer text-left shadow-2xs"
+                    className="w-full px-3.5 py-2.5 bg-[#F5F8F4] border border-[#C5D6BE] hover:border-[#2E5A44] rounded-xl font-bold text-[#1C2922] flex items-center justify-between transition cursor-pointer text-left shadow-2xs"
                   >
-                    <span className="flex items-center gap-1 font-mono text-[#2E5A44]">
-                      <IconClock className="w-3.5 h-3.5 text-[#C5A059]" />
-                      {agendarHora || 'Seleccionar turno'}
+                    <span className="flex items-center gap-1.5 font-mono text-[#2E5A44]">
+                      <IconClock className="w-4 h-4 text-[#C5A059]" />
+                      {agendarHora ? formatearHora12(agendarHora) : 'Seleccionar turno disponible'}
+                      {agendarHora && horasConTraslapeAdmin?.has(agendarHora) && (
+                        <span className="ml-1 font-sans text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-amber-100 text-amber-800 border border-amber-300">
+                          Traslape parcial
+                        </span>
+                      )}
                     </span>
                     <IconChevronDown
-                      className={`w-3.5 h-3.5 text-[#2E5A44] transition-transform ${
+                      className={`w-4 h-4 text-[#2E5A44] transition-transform ${
                         menuHoraAbierto ? 'rotate-180' : ''
                       }`}
                     />
@@ -453,11 +682,14 @@ export const AgendarCitaModal: React.FC<AgendarCitaModalProps> = ({
                       >
                         {horasDisponiblesAgendarAdmin.length === 0 ? (
                           <div className="p-2.5 text-center text-xs text-[#2E5A44] bg-[#F5F8F4] rounded-xl font-medium">
-                            No hay horarios disponibles para esta fecha con la duración total ({duracionTotalAdmin} min).
+                            {agendarFecha && new Date(`${agendarFecha}T12:00:00-05:00`).getDay() === 0
+                              ? 'Los domingos estamos cerrados. Por favor elige un día de Lunes a Sábado 💕'
+                              : `No hay horarios disponibles para esta fecha con la duración total (${duracionTotalAdmin} min).`}
                           </div>
                         ) : (
                           horasDisponiblesAgendarAdmin.map((h) => {
                             const estaSel = h === agendarHora;
+                            const esTraslape = Boolean(horasConTraslapeAdmin?.has(h));
                             return (
                               <div
                                 key={h}
@@ -468,10 +700,19 @@ export const AgendarCitaModal: React.FC<AgendarCitaModalProps> = ({
                                 className={`px-2.5 py-1.5 rounded-lg flex items-center justify-between cursor-pointer font-mono text-xs transition ${
                                   estaSel
                                     ? 'bg-[#E8F0E5] text-[#2E5A44] font-bold'
+                                    : esTraslape
+                                    ? 'hover:bg-amber-50 text-[#1C2922]'
                                     : 'hover:bg-[#F5F8F4] text-[#1C2922]'
                                 }`}
                               >
-                                <span>{h}</span>
+                                <span className="flex items-center gap-2">
+                                  <span>{formatearHora12(h)}</span>
+                                  {esTraslape && (
+                                    <span className="font-sans text-[9px] font-bold px-1.5 py-0.5 rounded-md bg-amber-100 text-amber-800 border border-amber-200">
+                                      Traslape
+                                    </span>
+                                  )}
+                                </span>
                                 {estaSel && <IconCheck className="w-3.5 h-3.5 text-[#2E5A44]" />}
                               </div>
                             );
@@ -483,19 +724,85 @@ export const AgendarCitaModal: React.FC<AgendarCitaModalProps> = ({
                 </div>
               </div>
 
-              {/* 4. DATOS DE LA CLIENTA */}
+              {/* 4. DATOS DE LA CLIENTA (CON ASOCIACIÓN AUTOMÁTICA NOMBRE -> TELÉFONO EN VISTA DE ADMINISTRADORAS / ESPECIALISTAS) */}
               <div>
-                <label className="font-bold text-[#5A6B60] block mb-1">
-                  Nombre de la Clienta
-                </label>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="font-bold text-[#5A6B60] block">
+                    Nombre de la Clienta
+                  </label>
+                  {buscandoCliente && (
+                    <span className="text-[10px] text-[#2E5A44] flex items-center gap-1 font-medium animate-pulse">
+                      <IconLoader2 className="w-3 h-3 animate-spin" /> Buscando clienta...
+                    </span>
+                  )}
+                  {clienteEncontrado && !buscandoCliente && (
+                    <span className="text-[10px] text-emerald-700 font-semibold flex items-center gap-1 bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-200">
+                      <IconCheck className="w-3 h-3 text-emerald-600" /> Registrada en sistema
+                    </span>
+                  )}
+                </div>
                 <input
                   type="text"
                   placeholder="Ej: Camila Restrepo"
                   value={agendarNombre}
-                  onChange={(e) => setAgendarNombre(e.target.value)}
+                  onChange={(e) => {
+                    setAgendarNombre(e.target.value);
+                    if (clienteEncontrado) setClienteEncontrado(null);
+                    if (clientaSoloLid) setClientaSoloLid(null);
+                  }}
                   className="w-full px-3 py-2 bg-[#F5F8F4] border border-[#C5D6BE] rounded-xl text-[#1C2922] font-medium outline-none focus:border-[#2E5A44]"
+                  autoComplete="off"
                   required
                 />
+
+                {opcionesClientes.length > 0 ? (
+                  <div className="mt-1.5 rounded-xl border border-[#C5D6BE] bg-white shadow-sm overflow-hidden">
+                    <div className="px-2.5 py-1.5 bg-[#F5F8F4] border-b border-[#C5D6BE] text-[10px] font-bold text-[#2E5A44] flex items-center gap-1.5">
+                      <IconSparkles className="w-3.5 h-3.5 text-[#C5A059] shrink-0" />
+                      <span>
+                        {esCoincidenciaExactaMultiple
+                          ? `Se encontraron ${opcionesClientes.length} números registrados con este nombre. Selecciona una opción:`
+                          : `Clientas encontradas (${opcionesClientes.length}). Selecciona para completar el número:`}
+                      </span>
+                    </div>
+                    <div className="max-h-36 overflow-y-auto divide-y divide-[#E8F0E5]">
+                      {opcionesClientes.map((opcion) => (
+                        <button
+                          key={`${opcion.id}-${opcion.telefonoLocal}`}
+                          type="button"
+                          onClick={() => seleccionarOpcionCliente(opcion)}
+                          className="w-full px-3 py-2 text-left hover:bg-[#E8F0E5] transition flex items-center justify-between gap-2 cursor-pointer"
+                        >
+                          <span className="font-semibold text-[#1C2922] truncate">
+                            {opcion.nombre}
+                          </span>
+                          <span className="inline-flex items-center gap-1 font-mono text-[11px] font-bold text-[#2E5A44] bg-[#F5F8F4] border border-[#C5D6BE] px-2 py-0.5 rounded-lg shrink-0">
+                            <IconPhone className="w-3 h-3 text-[#C5A059]" />
+                            {opcion.telefonoVisual}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ) : clienteEncontrado ? (
+                  <div className="flex items-center gap-1.5 text-[11px] text-[#2E5A44] bg-[#E8F0E5] px-2.5 py-1.5 rounded-xl mt-1.5 font-medium border border-[#C5D6BE]">
+                    <IconSparkles className="w-3.5 h-3.5 text-[#C5A059] shrink-0" />
+                    <span>
+                      Teléfono encontrado: <strong className="font-mono">{clienteEncontrado.telefonoVisual}</strong> (llenado automáticamente)
+                    </span>
+                  </div>
+                ) : clientaSoloLid ? (
+                  <div className="flex items-center gap-1.5 text-[11px] text-amber-800 bg-amber-50 px-2.5 py-1.5 rounded-xl mt-1.5 font-medium border border-amber-200">
+                    <IconAlertCircle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                    <span>
+                      Registrada por WhatsApp sin número visible aún · ingresa su celular de 10 dígitos para vincularlo.
+                    </span>
+                  </div>
+                ) : (
+                  <p className="text-[10px] text-[#5A6B60] mt-0.5">
+                    Al escribir el nombre, se mostrará el número automáticamente si la clienta ya está registrada.
+                  </p>
+                )}
               </div>
 
               <div>
@@ -504,15 +811,22 @@ export const AgendarCitaModal: React.FC<AgendarCitaModalProps> = ({
                 </label>
                 <input
                   type="tel"
-                  placeholder="300 000 0000"
+                  maxLength={13}
+                  placeholder="Ej: 300 000 0000"
                   value={agendarTelefono}
-                  onChange={(e) => setAgendarTelefono(e.target.value)}
+                  onChange={(e) => {
+                    const nuevoTel = e.target.value;
+                    setAgendarTelefono(nuevoTel);
+                    if (
+                      clienteEncontrado &&
+                      normalizarTelefonoLocal(nuevoTel) !== clienteEncontrado.telefonoLocal
+                    ) {
+                      setClienteEncontrado(null);
+                    }
+                  }}
                   className="w-full px-3 py-2 bg-[#F5F8F4] border border-[#C5D6BE] rounded-xl text-[#1C2922] font-mono outline-none focus:border-[#2E5A44]"
                   required
                 />
-                <p className="text-[10px] text-[#5A6B60] mt-0.5">
-                  Se enviará el voucher de confirmación automáticamente a su WhatsApp.
-                </p>
               </div>
 
               {/* 5. RESUMEN EN VIVO TOTAL: TIEMPO Y PRECIO COMBINADO */}
@@ -522,11 +836,13 @@ export const AgendarCitaModal: React.FC<AgendarCitaModalProps> = ({
                     {1 + agendarServiciosExtrasIds.length} {1 + agendarServiciosExtrasIds.length === 1 ? 'servicio' : 'servicios seleccionados'}
                   </span>
                   <span className="text-[10px] text-[#5A6B60]">
-                    Horario: {agendarHora || '--:--'} · {duracionTotalAdmin} min
+                    Horario: {agendarHora ? formatearHora12(agendarHora) : '--:--'} · {duracionTotalAdmin} min
                   </span>
                 </div>
                 <div className="text-right">
-                  <span className="text-[10px] text-[#5A6B60] block font-medium">Total a cobrar:</span>
+                  <span className="text-[10px] text-[#5A6B60] block font-medium">
+                    Total a cobrar{esTarifaDesdeDiciembre(agendarFecha) && !esTarifaDesdeDiciembre() ? ' (Tarifa dic)' : ''}:
+                  </span>
                   <span className="font-mono font-extrabold text-sm text-[#2E5A44]">
                     ${precioTotalAdmin.toLocaleString('es-CO')} COP
                   </span>
