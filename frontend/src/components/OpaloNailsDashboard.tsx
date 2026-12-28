@@ -2964,7 +2964,10 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
 
   // Manejo de Login con PIN seguro (Sin auto-llenado y verificación por Hash criptográfico)
   const handleIniciarSesion = (perfil: StaffProfile) => {
-    setModalPinPerfil(perfil);
+    setPerfilActual(perfil);
+    const { pinHash: _hash, ...perfilSinHash } = perfil;
+    localStorage.setItem('opalo_staff_profile', JSON.stringify(perfilSinHash));
+    setModalPinPerfil(null);
     setPinIngresado('');
     setErrorPin(null);
   };
@@ -3803,7 +3806,7 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
           <div className="space-y-3">
             <div className="w-24 h-24 mx-auto rounded-full bg-white p-2 shadow-lg border-2 border-[#C5D6BE] flex items-center justify-center overflow-hidden">
               <img
-                src="/logo-opalo.jpg"
+                src="/opalo-nails-logo.png"
                 alt="Ópalo Nails Spa Logo"
                 className="w-full h-full object-contain"
                 onError={(e) => {
@@ -3866,7 +3869,7 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
 
                   <div className="pt-3 border-t border-[#E8F0E5] mt-3 flex items-center justify-between text-xs">
                     <span className="text-[11px] font-semibold text-[#2E5A44]">Ingresar perfil →</span>
-                    <span className="text-[10px] text-[#5A6B60] opacity-75">PIN protegido</span>
+                    <span className="text-[10px] text-[#5A6B60] opacity-75">Acceso directo</span>
                   </div>
                 </motion.div>
               );
@@ -5038,7 +5041,7 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
             <div className="flex items-center gap-2.5 shrink-0">
               <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-[#F5F8F4] p-1 border border-[#C5D6BE] overflow-hidden shrink-0 flex items-center justify-center">
                 <img
-                  src="/logo-opalo.jpg"
+                  src="/opalo-nails-logo.png"
                   alt="Logo Ópalo Nails Spa"
                   className="w-full h-full object-contain"
                   onError={(e) => {
