@@ -1,9 +1,9 @@
 import { supabase } from '../config/supabase.js';
 import { BaileysService } from './baileysService.js';
-import { requiereAnticipoParaFecha, obtenerNombreRealManicurista, formatearFechaHora12h } from './bookingService.js';
+import { obtenerNombreRealManicurista, formatearFechaHora12h } from './bookingService.js';
 
 const REMINDER_RESERVA_COLS =
-  'id, cliente_id, fecha_inicio, valor_anticipo_requerido, notas, canchas!inner(id, nombre, complejos!inner(id, slug, nombre, tipo_negocio, porcentaje_anticipo_minimo, monto_anticipo_fijo, whatsapp_phone_number_id)), clientes(nombre, telefono_wa)';
+  'id, cliente_id, fecha_inicio, created_at, notas, canchas!inner(id, nombre, complejos!inner(id, slug, nombre, tipo_negocio, porcentaje_anticipo_minimo, monto_anticipo_fijo, whatsapp_phone_number_id)), clientes(nombre, telefono_wa)';
 
 export class ReminderService {
   private static ejecutando = false;
@@ -221,20 +221,7 @@ export class ReminderService {
       const especialistaTexto = especialistasList.join(' y ');
       const etiquetaEspecialista = especialistasList.length > 1 ? '👩‍🎨 *Especialistas:*' : '👩‍🎨 *Especialista:*';
 
-      const exigeAnticipo = grupo.some(
-        (g) => requiereAnticipoParaFecha(g.complejo, g.dInicio) || Number(g.r.valor_anticipo_requerido) > 0
-      );
-      let notaPago = '✨ *Nota:* Recuerda que cancelas el valor en el spa (sin cobros anticipados).';
-      if (exigeAnticipo) {
-        const tienePagoAprobado = grupo.some(
-          (g) => g.notas.includes('[COMPROBANTE_VALIDO_IA]') || g.notas.includes('[PAGO_APROBADO]')
-        );
-        if (tienePagoAprobado) {
-          notaPago = '✨ *Nota:* Tu abono de anticipo ya fue validado con éxito. El saldo restante lo cancelas en el spa.';
-        } else {
-          notaPago = '✨ *Nota:* Recuerda que tu cita cuenta con abono registrado.';
-        }
-      }
+      const notaPago = '✨ *Nota:* Recuerda que cancelas el valor del servicio en el spa.';
 
       const encabezado = `💅✨ *RECORDATORIO DE TU CITA MAÑANA - ÓPALO NAILS SPA* 🌿`;
       const saludoTiempo = 'para *mañana*:';
@@ -250,13 +237,7 @@ export class ReminderService {
         `${notaPago}\n\n` +
         `¡Nos vemos pronto para consentirte reina! 💕`;
 
-      const botonesOpciones = [
-        { id: `confirmar_cita_${primera.r.id}`, title: '✅ Confirmar Cita' },
-        { id: `cancelar_cita_${primera.r.id}`, title: '❌ Cancelar Cita' },
-        { id: `reagendar_cita_${primera.r.id}`, title: '📅 Cambiar Fecha' },
-      ];
-
-      // Marcar [REC_ENVIADO] ANTES de enviar para impedir duplicados ante concurrencia; revertir si falla el envío
+            // Marcar [REC_ENVIADO] ANTES de enviar para impedir duplicados ante concurrencia; revertir si falla el envío
       let marcadoOk = true;
       for (const item of grupo) {
         const { error: errMark } = await supabase
@@ -272,8 +253,7 @@ export class ReminderService {
 
       const enviadoExitoso = await this.enviarWhatsApp(
         primera.telefono,
-        mensaje,
-        botonesOpciones
+        mensaje
       );
 
       if (enviadoExitoso) {
@@ -371,6 +351,13 @@ export class ReminderService {
         continue;
       }
 
+      // Solo se envía el recordatorio de 3 horas si la cita fue reservada ESE MISMO DÍA.
+      // Las citas reservadas con anticipación reciben únicamente el recordatorio del día antes.
+      const fechaCreacionCol = r.created_at ? this.obtenerFechaCol(new Date(r.created_at)) : null;
+      if (!fechaCreacionCol || fechaCreacionCol !== fechaHoyCol) {
+        continue;
+      }
+
       const cliente = r.clientes as any;
       const cancha = r.canchas as any;
       const complejo = cancha?.complejos as any;
@@ -425,9 +412,7 @@ export class ReminderService {
       const etiquetaEspecialista = especialistasList.length > 1 ? '👩‍🎨 *Especialistas:*' : '👩‍🎨 *Especialista:*';
 
       let mensaje = '';
-      let botonesOpciones: Array<{ id: string; title: string }> | undefined;
-
-      if (primera.esSpa) {
+            if (primera.esSpa) {
         mensaje =
           `🔔 *RECORDATORIO DE TU CITA HOY (EN 3 HORAS) - ÓPALO NAILS SPA* 🌿\n\n` +
           `¡Hola *${primera.nombreCliente}*! Te recordamos con mucho amor tu cita programada para *hoy a las ${horaInicio}*:\n\n` +
@@ -437,23 +422,13 @@ export class ReminderService {
           `📍 *Lugar:* Pereira, Colombia\n\n` +
           `¡Te esperamos con amor reina! 💕💅`;
 
-        botonesOpciones = [
-          { id: `confirmar_cita_${primera.r.id}`, title: '✅ Confirmar Cita' },
-          { id: `cancelar_cita_${primera.r.id}`, title: '❌ Cancelar Cita' },
-          { id: `reagendar_cita_${primera.r.id}`, title: '📅 Cambiar Fecha' },
-        ];
-      } else {
+              } else {
         mensaje =
           `🔔 *RECORDATORIO DE TU TURNO HOY (EN 3 HORAS)*\n\n` +
           `¡Hola *${primera.nombreCliente}*! Te recordamos tu cita hoy en *${primera.complejo.nombre}* a las *${horaInicio}* con ${especialistaTexto}.\n\n` +
           `Te esperamos puntualmente. ¡Que tengas un excelente día!`;
 
-        botonesOpciones = [
-          { id: `confirmar_cita_${primera.r.id}`, title: '✅ Confirmar' },
-          { id: `cancelar_cita_${primera.r.id}`, title: '❌ Cancelar' },
-          { id: `reagendar_cita_${primera.r.id}`, title: '📅 Cambiar Fecha' },
-        ];
-      }
+              }
 
       // Marcar [REC_ENVIADO] ANTES de enviar para impedir duplicados ante concurrencia; revertir si falla el envío
       let marcadoOk = true;
@@ -471,8 +446,7 @@ export class ReminderService {
 
       const enviadoExitoso = await this.enviarWhatsApp(
         primera.telefono,
-        mensaje,
-        botonesOpciones
+        mensaje
       );
 
       if (enviadoExitoso) {
