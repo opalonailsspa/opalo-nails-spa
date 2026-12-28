@@ -3100,205 +3100,190 @@ export const OpaloNailsDashboard: React.FC<Props> = ({ onIrAWebReservas, complej
         )}
       </AnimatePresence>
 
-      {/* BARRA SUPERIOR ELEGANTE */}
+      {/* BARRA SUPERIOR ELEGANTE (ESTRUCTURA 2 FILAS CON PALETA ÓPALO) */}
       <header className="bg-white/95 backdrop-blur-md sticky top-0 z-40 border-b border-[#C5D6BE] shadow-xs">
         <div className="max-w-7xl mx-auto px-3.5 sm:px-4 py-2.5 sm:py-3">
-          
-          {/* FILA PRINCIPAL: Marca/Perfil a la izquierda, Controles a la derecha */}
+
+          {/* FILA 1: Marca/Perfil a la izquierda, En vivo / Recargar / Salir a la derecha */}
           <div className="flex items-center justify-between gap-3">
-            
-            {/* Lado Izquierdo: Logo, Nombre y Botones Operativos en Desktop */}
-            <div className="flex items-center gap-3 md:gap-4 min-w-0">
-              {/* Logo y Nombre */}
-              <div className="flex items-center gap-2.5 shrink-0">
-                <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-[#F5F8F4] p-1 border border-[#C5D6BE] overflow-hidden shrink-0 flex items-center justify-center">
-                  <img
-                    src="/opalo-nails-logo.png"
-                    alt="Logo Ópalo Nails Spa"
-                    className="w-full h-full object-contain"
-                    onError={(e) => {
-                      (e.target as HTMLElement).style.display = 'none';
-                    }}
-                  />
-                </div>
-                <div>
-                  <div className="flex items-center gap-1.5 sm:gap-2">
-                    <h1 className="font-bold text-sm sm:text-base text-[#1C2922] font-serif leading-none truncate">
-                      Ópalo Nails Spa
-                    </h1>
-                    <span className={`text-[9px] sm:text-[10px] font-bold px-1.5 sm:px-2 py-0.5 rounded-full border shrink-0 flex items-center gap-1.5 ${perfilActual.colorBadge}`}>
-                      {perfilActual.foto ? (
-                        <img src={perfilActual.foto} alt="" className="w-3.5 h-3.5 rounded-full object-cover border border-[#C5D6BE]" />
-                      ) : (
-                        <span>{perfilActual.avatar}</span>
-                      )}
-                      <span>{esAdmin ? `${perfilActual.nombre.replace(/\s*\(Administradora\)/i, '')} (Admin)` : perfilActual.nombre}</span>
-                    </span>
-                  </div>
-                  <p className="text-[10px] sm:text-[11px] text-[#5A6B60] mt-0.5 hidden sm:block">
-                    Pereira, Risaralda · Panel de Control de Turnos
-                  </p>
-                </div>
+            {/* Logo, Nombre y Subtítulo */}
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-[#F5F8F4] p-1 border border-[#C5D6BE] overflow-hidden shrink-0 flex items-center justify-center">
+                <img
+                  src="/opalo-nails-logo.png"
+                  alt="Logo Ópalo Nails Spa"
+                  className="w-full h-full object-contain"
+                  onError={(e) => {
+                    (e.target as HTMLElement).style.display = 'none';
+                  }}
+                />
               </div>
-
-              {/* Botones Operativos en DESKTOP (Ocultos en móvil para mantener la vista limpia) */}
-              <div className="hidden md:flex items-center gap-2 pl-2">
-                {/* Botón Bloquear Horario */}
-                <button
-                  onClick={() => abrirModalBloquear()}
-                  className="flex items-center gap-1.5 px-3 py-2 bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold rounded-xl transition shadow-xs cursor-pointer active:scale-95"
-                  title="Bloquear una o varias horas para que las clientas no puedan reservar"
-                >
-                  <IconLock className="w-3.5 h-3.5 stroke-[2.5]" />
-                  <span>{esAdmin ? 'Bloquear Horario' : 'Bloquear Mi Horario'}</span>
-                </button>
-
-                {/* Botón WhatsApp QR (Solo confirmaciones y recordatorios) */}
-                {esAdmin && (
-                  <button
-                    onClick={() => setModalWhatsAppAbierto(true)}
-                    className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold transition shadow-xs cursor-pointer border ${
-                      whatsappConectado
-                        ? 'bg-emerald-50 border-emerald-200 text-emerald-700 hover:bg-emerald-100'
-                        : 'bg-white border-[#C5D6BE] text-[#2E5A44] hover:bg-[#E8F0E5]'
-                    }`}
-                    title="Vincular WhatsApp (Baileys v7 - Solo confirmaciones y recordatorios)"
-                  >
-                    <IconBrandWhatsapp className="w-3.5 h-3.5" />
-                    <span>WhatsApp</span>
-                  </button>
-                )}
-
-                {/* Botón Exclusivo para la Admin: Configuración de Horario de Trabajo y Anticipos */}
-                {esAdmin && (
-                  <button
-                    onClick={() => setModalConfigAnticipoAbierto(true)}
-                    className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold transition shadow-xs cursor-pointer border bg-white border-[#C5D6BE] text-[#2E5A44] hover:bg-[#E8F0E5]"
-                    title="Configuración general del spa: horarios de trabajo, anticipos y cuentas de recaudo"
-                  >
-                    <IconSettings className="w-3.5 h-3.5 text-[#C5A059]" />
-                    <span>Configuración del Spa</span>
-                  </button>
-                )}
-
-                {/* Botón Exclusivo para la Admin: Agendar Cita */}
-                {esAdmin && (
-                  <button
-                    onClick={() => abrirModalAgendar()}
-                    className="flex items-center gap-1.5 px-3.5 py-2 bg-gradient-to-r from-[#2E5A44] to-[#C5A059] hover:from-[#224433] hover:to-[#A68443] text-white text-xs font-bold rounded-xl transition shadow-xs cursor-pointer active:scale-95"
-                  >
-                    <IconPlus className="w-4 h-4 stroke-[3]" />
-                    <span>Agendar Cita</span>
-                  </button>
-                )}
-
-                {/* Botón Exclusivo para la Admin: Clientes con Bot Silenciado (Atención Humana) */}
-                {esAdmin && (
-                  <button
-                    onClick={abrirModalExclusiones}
-                    className="flex items-center gap-1.5 px-3 py-2 bg-white hover:bg-[#E8F0E5] text-[#2E5A44] border border-[#C5D6BE] text-xs font-bold rounded-xl transition shadow-xs cursor-pointer active:scale-95"
-                    title="Gestionar números restringidos del bot para atención personalizada"
-                  >
-                    <IconLock className="w-3.5 h-3.5 text-[#2E5A44]" />
-                    <span>Números Restringidos</span>
-                    {exclusionesBot.length > 0 && (
-                      <span className="px-1.5 py-0.2 rounded-full bg-[#2E5A44] text-white text-[10px] font-mono font-bold">
-                        {exclusionesBot.length}
-                      </span>
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
+                  <h1 className="font-bold text-sm sm:text-base text-[#1C2922] font-serif leading-none truncate">
+                    {spaConfigFull.nombre || 'Ópalo Nails Spa'}
+                  </h1>
+                  <span className={`text-[9px] sm:text-[10px] font-bold px-2 py-0.5 rounded-full border shrink-0 flex items-center gap-1 ${perfilActual.colorBadge}`}>
+                    {perfilActual.foto ? (
+                      <img src={perfilActual.foto} alt="" className="w-3.5 h-3.5 rounded-full object-cover border border-[#C5D6BE]" />
+                    ) : (
+                      <span>{perfilActual.avatar}</span>
                     )}
-                  </button>
-                )}
-              </div>
-            </div>
-
-            {/* Lado Derecho: Recargar, Volver Web y Salir ARRIBA; Agenda de Turnos y Métricas DEBAJO (con más separación) */}
-            <div className="flex flex-col items-end gap-3 shrink-0">
-              {/* Arriba a la derecha: Indicador Realtime y 3 botones */}
-              <div className="flex items-center gap-1.5 sm:gap-2">
-                {/* Indicador de conexión Realtime */}
-                <div
-                  className={`flex items-center gap-1.5 px-2 py-1 sm:px-2.5 sm:py-1.5 rounded-xl text-2xs font-semibold border transition select-none ${
-                    realtimeConectado
-                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                      : 'bg-slate-50 text-slate-500 border-slate-200'
-                  }`}
-                  title={
-                    realtimeConectado
-                      ? 'Conexión en vivo activa: Las nuevas citas y cambios se actualizan al instante'
-                      : 'Conectando con Supabase Realtime...'
-                  }
-                >
-                  <span
-                    className={`w-1.5 h-1.5 rounded-full ${
-                      realtimeConectado ? 'bg-emerald-500 animate-pulse' : 'bg-slate-400'
-                    }`}
-                  />
-                  <span className="hidden sm:inline">
-                    {realtimeConectado ? 'En vivo' : 'Conectando'}
+                    <span>{esAdmin ? `${perfilActual.nombre.replace(/\s*\(Administradora\)/i, '')} (Admin)` : perfilActual.nombre}</span>
                   </span>
                 </div>
-
-                {/* Recargar datos */}
-                <button
-                  onClick={() => cargarReservas()}
-                  disabled={cargando}
-                  className="p-1.5 sm:p-2 rounded-xl border border-[#C5D6BE] hover:bg-[#E8F0E5] text-[#5A6B60] hover:text-[#2E5A44] transition cursor-pointer"
-                  title="Actualizar datos manualmente"
-                >
-                  <IconRefresh className={`w-3.5 h-3.5 sm:w-4 sm:h-4 ${cargando ? 'animate-spin' : ''}`} />
-                </button>
-
-                {/* Volver a la página principal (solo si está configurada) */}
-                {onIrAWebReservas && (
-                  <button
-                    onClick={onIrAWebReservas}
-                    className="p-1.5 sm:p-2 rounded-xl border border-[#C5D6BE] hover:bg-[#E8F0E5] text-[#5A6B60] hover:text-[#2E5A44] transition cursor-pointer"
-                    title="Volver a la página principal (Reservas de clientas)"
-                  >
-                    <IconExternalLink className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
-                  </button>
-                )}
-
-                {/* Salir */}
-                <button
-                  onClick={handleCerrarSesion}
-                  className="flex items-center gap-1 p-1.5 sm:px-2.5 sm:py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-[#5A6B60] text-xs font-semibold transition cursor-pointer"
-                  title="Cambiar de perfil / Cerrar sesión"
-                >
-                  <IconLogout className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
-                  <span className="hidden sm:inline">Salir</span>
-                </button>
+                <p className="text-[10px] sm:text-[11px] text-[#5A6B60] mt-0.5 hidden sm:block truncate">
+                  {spaConfigFull.ciudad || 'Pereira, Colombia'} · Panel de Control de Turnos
+                </p>
               </div>
-
-              {/* Debajo de los 3 botones, a la derecha en DESKTOP: Agenda de Turnos y Métricas */}
-              {esAdmin && (
-                <div className="hidden md:flex items-center bg-[#E8F0E5] p-1 rounded-xl border border-[#C5D6BE]">
-                  <button
-                    onClick={() => setTabAdmin('agenda')}
-                    className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
-                      tabAdmin === 'agenda'
-                        ? 'bg-white text-[#2E5A44] shadow-xs'
-                        : 'text-[#5A6B60] hover:text-[#1C2922]'
-                    }`}
-                  >
-                    <IconCalendar className="w-3.5 h-3.5" />
-                    <span>Agenda de Turnos</span>
-                  </button>
-                  <button
-                    onClick={() => setTabAdmin('metricas')}
-                    className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
-                      tabAdmin === 'metricas'
-                        ? 'bg-white text-[#2E5A44] shadow-xs'
-                        : 'text-[#5A6B60] hover:text-[#1C2922]'
-                    }`}
-                  >
-                    <IconChartBar className="w-3.5 h-3.5" />
-                    <span>Métricas</span>
-                  </button>
-                </div>
-              )}
             </div>
 
+            {/* Derecha: Indicador Realtime, Recargar, Abrir QR / Web, Salir */}
+            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+              <div
+                className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-semibold border transition select-none ${
+                  realtimeConectado
+                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                    : 'bg-slate-50 text-slate-500 border-slate-200'
+                }`}
+                title={
+                  realtimeConectado
+                    ? 'Conexión en vivo activa: Las nuevas citas y cambios se actualizan al instante'
+                    : 'Conectando con Supabase Realtime...'
+                }
+              >
+                <span
+                  className={`w-1.5 h-1.5 rounded-full ${
+                    realtimeConectado ? 'bg-emerald-500 animate-pulse' : 'bg-slate-400'
+                  }`}
+                />
+                <span className="hidden sm:inline">
+                  {realtimeConectado ? 'En vivo' : 'Conectando'}
+                </span>
+              </div>
+
+              <button
+                onClick={() => cargarReservas()}
+                disabled={cargando}
+                className="p-1.5 sm:p-2 rounded-xl border border-[#C5D6BE] hover:bg-[#E8F0E5] text-[#5A6B60] hover:text-[#2E5A44] transition cursor-pointer"
+                title="Actualizar datos manualmente"
+              >
+                <IconRefresh className={`w-3.5 h-3.5 sm:w-4 sm:h-4 ${cargando ? 'animate-spin' : ''}`} />
+              </button>
+
+              {onIrAWebReservas && (
+                <button
+                  onClick={onIrAWebReservas}
+                  className="p-1.5 sm:p-2 rounded-xl border border-[#C5D6BE] hover:bg-[#E8F0E5] text-[#5A6B60] hover:text-[#2E5A44] transition cursor-pointer"
+                  title="Abrir página principal"
+                >
+                  <IconExternalLink className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+                </button>
+              )}
+
+              <button
+                onClick={handleCerrarSesion}
+                className="flex items-center gap-1 p-1.5 sm:px-3 sm:py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-[#5A6B60] text-xs font-semibold transition cursor-pointer"
+                title="Cambiar de perfil / Cerrar sesión"
+              >
+                <IconLogout className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+                <span className="hidden sm:inline">Salir</span>
+              </button>
+            </div>
+          </div>
+
+          {/* FILA 2 (DESKTOP): Agenda/Métricas a la izquierda + 5 botones operativos a la derecha */}
+          <div className="hidden md:flex items-center justify-between gap-3 mt-2.5 pt-2.5 border-t border-[#C5D6BE]/40">
+            {/* Pestañas Agenda de Turnos | Métricas */}
+            {esAdmin ? (
+              <div className="flex items-center bg-[#E8F0E5] p-1 rounded-full border border-[#C5D6BE] shrink-0">
+                <button
+                  onClick={() => setTabAdmin('agenda')}
+                  className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-bold transition cursor-pointer ${
+                    tabAdmin === 'agenda'
+                      ? 'bg-white text-[#2E5A44] shadow-xs'
+                      : 'text-[#5A6B60] hover:text-[#1C2922]'
+                  }`}
+                >
+                  <IconCalendar className="w-3.5 h-3.5" />
+                  <span>Agenda de Turnos</span>
+                </button>
+                <button
+                  onClick={() => setTabAdmin('metricas')}
+                  className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-bold transition cursor-pointer ${
+                    tabAdmin === 'metricas'
+                      ? 'bg-white text-[#2E5A44] shadow-xs'
+                      : 'text-[#5A6B60] hover:text-[#1C2922]'
+                  }`}
+                >
+                  <IconChartBar className="w-3.5 h-3.5" />
+                  <span>Métricas</span>
+                </button>
+              </div>
+            ) : (
+              <div />
+            )}
+
+            {/* Botones Operativos en el mismo orden exacto */}
+            <div className="flex items-center gap-2 flex-wrap justify-end">
+              {esAdmin && (
+                <button
+                  onClick={() => abrirModalAgendar()}
+                  className="flex items-center gap-1.5 px-3.5 py-2 bg-[#2E5A44] hover:bg-[#224433] text-white text-xs font-bold rounded-full transition shadow-xs cursor-pointer active:scale-95"
+                >
+                  <IconPlus className="w-3.5 h-3.5 stroke-[3]" />
+                  <span>Agendar Cita</span>
+                </button>
+              )}
+
+              <button
+                onClick={() => abrirModalBloquear()}
+                className="flex items-center gap-1.5 px-3.5 py-2 bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold rounded-full transition shadow-xs cursor-pointer active:scale-95"
+                title="Bloquear una o varias horas"
+              >
+                <IconLock className="w-3.5 h-3.5 stroke-[2.5]" />
+                <span>{esAdmin ? 'Bloquear Horario' : 'Bloquear Mi Horario'}</span>
+              </button>
+
+              {esAdmin && (
+                <button
+                  onClick={() => setModalConfigAnticipoAbierto(true)}
+                  className="flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-bold transition shadow-xs cursor-pointer border bg-white border-[#C5D6BE] text-[#2E5A44] hover:bg-[#E8F0E5]"
+                  title="Configuración general del spa: horarios, anticipos, traslapes, especialistas y servicios"
+                >
+                  <IconSettings className="w-3.5 h-3.5 text-[#C5A059]" />
+                  <span>Configuración del Spa</span>
+                </button>
+              )}
+
+              {esAdmin && (
+                <button
+                  onClick={() => setModalWhatsAppAbierto(true)}
+                  className="flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-bold transition shadow-xs cursor-pointer border bg-white border-emerald-300 text-emerald-700 hover:bg-emerald-50"
+                  title="Vincular WhatsApp (Baileys v7 - Solo confirmaciones y recordatorios)"
+                >
+                  <IconBrandWhatsapp className="w-3.5 h-3.5 text-emerald-600" />
+                  <span>WhatsApp</span>
+                  <span className={`w-2 h-2 rounded-full ${whatsappConectado ? 'bg-emerald-500' : 'bg-slate-300'}`} />
+                </button>
+              )}
+
+              {esAdmin && (
+                <button
+                  onClick={abrirModalExclusiones}
+                  className="flex items-center gap-1.5 px-3.5 py-2 bg-white hover:bg-[#E8F0E5] text-[#2E5A44] border border-[#C5D6BE] text-xs font-bold rounded-full transition shadow-xs cursor-pointer active:scale-95"
+                  title="Gestionar números restringidos para no enviar notificaciones"
+                >
+                  <IconLock className="w-3.5 h-3.5 text-[#2E5A44]" />
+                  <span>Números Restringidos</span>
+                  {exclusionesBot.length > 0 && (
+                    <span className="px-1.5 py-0.2 rounded-full bg-[#2E5A44] text-white text-[10px] font-mono font-bold">
+                      {exclusionesBot.length}
+                    </span>
+                  )}
+                </button>
+              )}
+            </div>
           </div>
 
           {/* FILA EXCLUSIVA PARA MÓVIL (< md): Segmented Tabs & Barra de Acciones Deslizable */}
